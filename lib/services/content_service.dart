@@ -4,6 +4,7 @@ import '../translate/claude_translator.dart';
 import '../translate/quick_translator.dart';
 import 'novel_service.dart';
 import 'settings.dart';
+import 'text_cleaner.dart';
 
 class ChapterText {
   final String title;
@@ -57,7 +58,8 @@ class ContentService {
   /// Nội dung gốc; chương chưa tải thì lấy từ trang nguồn rồi lưu lại.
   Future<String> source(ChapterRow ch, [String? selector]) async {
     final saved = await db.content(ch.id);
-    if (saved != null) return saved;
+    // Chương tải bằng bản cũ có thể còn lẫn mã quảng cáo; truyện từ file thì để nguyên.
+    if (saved != null) return ch.url == null ? saved : TextCleaner.clean(saved);
     if (ch.url == null) throw const TranslateException('Chương không có nội dung.');
     final r = await novels.readChapter(ch.url!, selector);
     if (!r.isUsable) {

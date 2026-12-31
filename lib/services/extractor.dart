@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as hp;
 
 import '../models.dart';
 import '../translate/quick_translator.dart';
+import 'text_cleaner.dart';
 
 /// Bóc tách truyện từ HTML. Thuần Dart, không phụ thuộc mạng hay WebView.
 class Extractor {
@@ -23,6 +24,11 @@ class Extractor {
     r'(?:^|[-_\s])(?:ads?|adsbygoogle|advert\w*|quang-?cao|banner|sponsor\w*|popup|modal|'
     r'social|share|comments?|binh-?luan|related|breadcrumbs?|report|rating|toolbar|'
     r'chapter-nav|navigation|pagination)(?:[-_\s\d]|$)',
+    caseSensitive: false,
+  );
+  /// Khung của trình phát video quảng cáo.
+  static final _player = RegExp(
+    r'(?:^|[-_\s])(?:video-?js|vjs|jw-?player|jwplayer\w*|plyr|player|videos?|pre-?roll|out-?stream|in-?stream|vast|adv)(?:[-_\s\d]|$)',
     caseSensitive: false,
   );
   static final _nextText = RegExp(
@@ -461,7 +467,7 @@ class Extractor {
 
     for (final e in doc.querySelectorAll(
       'script,style,noscript,iframe,ins,form,button,nav,header,footer,aside,'
-      'select,svg,template',
+      'select,svg,template,video,audio,object,embed,canvas,dialog,textarea,input',
     )) {
       e.remove();
     }
@@ -490,7 +496,7 @@ class Extractor {
       );
     }
     _strip(best);
-    var text = _toText(best);
+    var text = TextCleaner.clean(_toText(best));
     // Bỏ dòng đầu nếu lặp lại tên chương.
     final nl = text.indexOf('\n');
     if (nl > 0 && text.substring(0, nl).toLowerCase() == title.toLowerCase()) {
@@ -626,7 +632,7 @@ class Extractor {
       final style = (e.attributes['style'] ?? '').replaceAll(' ', '');
       final hidden =
           style.contains('display:none') || e.attributes.containsKey('hidden');
-      final junk = _junk.hasMatch('${e.id} ${e.className}');
+      final junk = _junk.hasMatch('${e.id} ${e.className}') || _player.hasMatch('${e.id} ${e.className}');
       // Không xoá khối chứa phần lớn nội dung dù tên lớp trông giống rác.
       if (hidden || (junk && _norm(e.text).length < total * 0.4)) e.remove();
     }

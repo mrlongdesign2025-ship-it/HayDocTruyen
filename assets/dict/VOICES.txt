@@ -1,4 +1,8 @@
-Giọng đọc không nằm sẵn trong app mà tải từ https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models khi người dùng bấm tải.
+Giọng đọc không nằm sẵn trong app mà chỉ tải khi người dùng bấm tải.
+
+Giọng Hà Nội (Khánh Vy, Phương Linh): KorvaTTS, https://huggingface.co/dogenthq/KorvaTTS, giấy phép Apache 2.0, http://www.apache.org/licenses/LICENSE-2.0. Thay đổi: nén trọng số về số nguyên 8 bit và chỉ giữ hai giọng này. Hai tiếng lấy hơi trong app (assets/voice) cắt từ bản thu mẫu của cùng dự án.
+
+Hai bộ giọng dưới đây tải từ https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models.
 
 Giọng Việt VAIS: mô hình Piper vi_VN-vais1000-medium, huấn luyện trên VAIS-1000: A Vietnamese Speech Synthesis Corpus, https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus, giấy phép Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/.
 

@@ -1,27 +1,30 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
 import 'narration.dart';
+import 'prosody.dart';
 import 'settings.dart';
 import 'voices.dart';
 
 /// Phát một tệp âm thanh; hoàn tất khi phát hết hoặc bị dừng.
 abstract class AudioOut {
-  Future<void> play(String path);
+  Future<void> play(String path, double speed);
   Future<void> stop();
 }
 
 class DeviceAudioOut implements AudioOut {
   final _p = AudioPlayer(handleInterruptions: false);
   @override
-  Future<void> play(String path) async {
+  Future<void> play(String path, double speed) async {
     await _p.pause();
     await _p.setFilePath(path);
+    if (_p.speed != speed) await _p.setSpeed(speed);
     await _p.play();
   }
 
@@ -29,25 +32,38 @@ class DeviceAudioOut implements AudioOut {
   Future<void> stop() => _p.stop();
 }
 
-typedef _Job = ({String dir, VoicePack pack, int sid, double speed, String text, String out, SendPort reply});
+typedef _Job = ({String dir, VoicePack pack, int sid, double speed, String text, double pause, double gain, Float32List? breath, String out, SendPort reply});
 
 /// Đọc bằng giọng đã tải, tạo âm thanh ngay trên máy trong một isolate riêng.
 class NeuralSpeaker extends Speaker {
-  NeuralSpeaker(this.store, this.out, this.tmp);
+  NeuralSpeaker(this.store, this.out, this.tmp, {this.asset});
   final VoiceStore store;
   final AudioOut out;
   final String tmp;
+
+  /// Đọc một tệp trong assets, để lấy tiếng thở của người đọc.
+  final Future<ByteData> Function(String path)? asset;
+  bool feeling = true;
+  final _breaths = <FemaleVoice, Future<Float32List?>>{};
 
   FemaleVoice voice = FemaleVoice.vais;
   double _rate = 1;
   Future<SendPort>? _worker;
   int _run = 0, _n = 0;
-  final _ready = <String, Future<String>>{};
+  final _ready = <(FemaleVoice, Phrase), Future<String>>{};
 
   @override
   Future<void> configure(String language, double rate) async => _rate = rate;
 
-  String _key(String t) => '${voice.name}|$_rate|$t';
+  (FemaleVoice, Phrase) _key(Phrase p) => (voice, p);
+  List<Phrase> _phrases(String t) => Prosody.phrases(t, feeling: feeling);
+
+  /// Tệp WAV 16 bit một kênh, phần đầu dài 44 byte.
+  Future<Float32List?> _breath(FemaleVoice v) => _breaths[v] ??= () async {
+    if (v.breath == null || asset == null) return null;
+    final d = await asset!('assets/voice/${v.breath}.wav');
+    return Float32List.fromList([for (var i = 44; i + 1 < d.lengthInBytes; i += 2) d.getInt16(i, Endian.little) / 32768]);
+  }();
 
   Future<SendPort> _start() async {
     final r = ReceivePort();
@@ -55,20 +71,21 @@ class NeuralSpeaker extends Speaker {
     return await r.first as SendPort;
   }
 
-  Future<String> _make(String text) => _ready[_key(text)] ??= () async {
+  Future<String> _make(Phrase x) => _ready[_key(x)] ??= () async {
+    final voice = this.voice;
     final w = await (_worker ??= _start());
     final d = Directory(tmp);
     if (!d.existsSync()) d.createSync(recursive: true);
     final r = ReceivePort();
     final path = p.join(tmp, 'doc_${_n++}.wav');
-    final _Job job = (dir: store.dir(voice.pack), pack: voice.pack, sid: voice.sid, speed: _rate * voice.pack.pace, text: readable(text), out: path, reply: r.sendPort);
+    final _Job job = (dir: store.dir(voice.pack), pack: voice.pack, sid: voice.sid, speed: voice.pack.pace * x.speed, text: readable(x.text), pause: x.pause, gain: x.gain, breath: x.breath ? await _breath(voice) : null, out: path, reply: r.sendPort);
     w.send(job);
     final e = await r.first;
     if (e != null) throw Exception(e);
     return path;
   }()..ignore();
 
-  void _drop(String key) {
+  void _drop((FemaleVoice, Phrase) key) {
     _ready.remove(key)?.then((f) {
       final x = File(f);
       if (x.existsSync()) x.deleteSync();
@@ -77,17 +94,19 @@ class NeuralSpeaker extends Speaker {
 
   @override
   void prepare(String text) {
-    final first = pieces(text).firstOrNull;
+    final first = _phrases(text).firstOrNull;
     if (first != null) _make(first);
   }
 
   @override
   Future<void> speak(String text) async {
     final run = ++_run;
-    final parts = pieces(text);
+    final parts = _phrases(text);
     for (var i = 0; i < parts.length; i++) {
       final now = _make(parts[i]);
-      if (i + 1 < parts.length) _make(parts[i + 1]);
+      for (final x in parts.skip(i + 1).take(2)) {
+        _make(x);
+      }
       final key = _key(parts[i]);
       final String path;
       try {
@@ -98,35 +117,25 @@ class NeuralSpeaker extends Speaker {
         rethrow;
       }
       if (run != _run) return; // đã bấm dừng: giữ lại để lúc nghe tiếp phát được ngay
-      await out.play(path);
+      // Tạo tiếng ở nhịp đọc rõ nhất rồi mới chỉnh nhanh chậm lúc phát:
+      // ép mô hình đọc chậm làm nó nuốt chữ.
+      await out.play(path, _rate);
       if (run != _run) return;
       _drop(key);
     }
     // Tua nhiều lần thì phần chuẩn bị sẵn bị thừa ra.
-    while (_ready.length > 6) {
+    while (_ready.length > 8) {
       _drop(_ready.keys.first);
     }
   }
 
   @override
+  Future<void> rest(double seconds) => Future<void>.delayed(Duration(milliseconds: (seconds * 1000 / _rate).round()));
+
+  @override
   Future<void> stop() async {
     _run++;
     await out.stop();
-  }
-
-  /// Cắt câu dài thành cụm ngắn để tiếng ra nhanh, chỉ cắt sau dấu câu.
-  static List<String> pieces(String s) {
-    final o = <String>[];
-    var b = '';
-    for (final m in RegExp(r'[^,;:.!?…]+[,;:.!?…”"’»]*\s*|[,;:.!?…”"’»]+\s*').allMatches(s)) {
-      if (b.length + m[0]!.length > 110 && b.trim().length > 25) {
-        o.add(b.trim());
-        b = '';
-      }
-      b += m[0]!;
-    }
-    if (b.trim().isNotEmpty) o.add(b.trim());
-    return o.where((x) => RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(x)).toList();
   }
 
   static const _d = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
@@ -157,7 +166,9 @@ class NeuralSpeaker extends Speaker {
         return '${say(m[1]!)}${m[2] == null ? '' : ' phẩy ${say(m[2]!)}'}${m[3]!.isEmpty ? '' : ' phần trăm'}';
       })
       .replaceAll(RegExp(r'[“”"«»‘’()\[\]*_#~]'), ' ')
-      .replaceAll('…', ', ')
+      .replaceAll(RegExp(r'(…|\.\.+)\s*$'), '.')
+      .replaceAll(RegExp(r'…|\.\.+'), ', ')
+      .replaceAllMapped(RegExp(r'(?<!\p{L})\p{Lu}{2,}(?!\p{L})', unicode: true), (m) => m[0]!.toLowerCase())
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
@@ -166,6 +177,7 @@ class NeuralSpeaker extends Speaker {
     hello.send(r.sendPort);
     so.OfflineTts? tts;
     VoicePack? loaded;
+    var steps = 8, load = 0.0;
     r.listen((m) {
       final j = m as _Job;
       try {
@@ -176,12 +188,24 @@ class NeuralSpeaker extends Speaker {
           so.initBindings();
           tts = so.OfflineTts(so.OfflineTtsConfig(model: _model(j.pack, j.dir)));
           loaded = j.pack;
+          steps = j.pack == VoicePack.korva ? 8 : 5;
+          load = 0;
         }
+        final w = Stopwatch()..start();
         final a = tts!.generateWithConfig(
           text: j.text,
-          config: so.OfflineTtsGenerationConfig(sid: j.sid, speed: j.speed, numSteps: 5, extra: const {'lang': 'vi'}),
+          config: so.OfflineTtsGenerationConfig(sid: j.sid, speed: j.speed, numSteps: steps, extra: const {'lang': 'vi'}),
         );
-        if (a.samples.isEmpty || !so.writeWave(filename: j.out, samples: a.samples, sampleRate: a.sampleRate)) throw Exception('không tạo được âm thanh');
+        if (a.samples.isEmpty) throw Exception('không tạo được âm thanh');
+        // Máy yếu không kịp tạo tiếng thì bớt bước để khỏi đứt quãng.
+        final now = w.elapsedMilliseconds / 1000 / (a.samples.length / a.sampleRate);
+        load = load == 0 ? now : load * .7 + now * .3;
+        if (load > .85 && steps > 6) {
+          steps--;
+          load = 0;
+        }
+        final s = Prosody.polish(a.samples, a.sampleRate, pause: j.pause, gain: j.gain, breath: j.breath);
+        if (!so.writeWave(filename: j.out, samples: s, sampleRate: a.sampleRate)) throw Exception('không ghi được âm thanh');
         j.reply.send(null);
       } catch (e) {
         j.reply.send('$e');
@@ -197,7 +221,7 @@ class NeuralSpeaker extends Speaker {
         numThreads: 2,
         debug: false,
       ),
-      VoicePack.supertonic => so.OfflineTtsModelConfig(
+      VoicePack.supertonic || VoicePack.korva => so.OfflineTtsModelConfig(
         supertonic: so.OfflineTtsSupertonicModelConfig(
           durationPredictor: f('duration_predictor.int8.onnx'),
           textEncoder: f('text_encoder.int8.onnx'),
@@ -227,7 +251,9 @@ class VoiceRouter extends Speaker {
   Future<void> configure(String language, double rate) async {
     final f = FemaleVoice.values.asNameMap()[settings.voice];
     if (language.startsWith('vi') && f != null && store.installed(f.pack)) {
-      neural.voice = f;
+      neural
+        ..voice = f
+        ..feeling = settings.feeling;
       _now = neural;
     } else {
       device.voice = language.startsWith('vi') && f == null && settings.voice.isNotEmpty ? settings.voice : null;
@@ -249,6 +275,9 @@ class VoiceRouter extends Speaker {
       throw 'Giọng này không chạy được trên máy. Đã chuyển về giọng của máy, hãy bấm nghe lại.';
     }
   }
+
+  @override
+  Future<void> rest(double seconds) => _now.rest(seconds);
 
   @override
   Future<void> stop() async {

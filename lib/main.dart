@@ -13,6 +13,7 @@ import 'screens/explore_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/profile_screen.dart';
+import 'services/background.dart';
 import 'services/narration.dart';
 import 'services/neural_speaker.dart';
 import 'services/page_fetcher.dart';
@@ -50,10 +51,12 @@ Future<void> main() async {
     settings: settings,
     voices: voices,
     deviceVoices: device.voices,
-    speaker: VoiceRouter(settings, voices, device, NeuralSpeaker(voices, DeviceAudioOut(), tmp.path)),
+    speaker: VoiceRouter(settings, voices, device, NeuralSpeaker(voices, DeviceAudioOut(), tmp.path, asset: rootBundle.load)),
   );
   runApp(ReaderApp(services: s));
   s.warmUp();
+  BackgroundDownloads(s.novels, db);
+  s.novels.resume().ignore();
   try {
     await NarrationHandler.attach(s.narration);
   } catch (e) {
@@ -91,17 +94,22 @@ class _HomeShellState extends State<HomeShell> {
   ReadingStats _stats = ReadingStats.from(const []);
   Listenable? _source;
 
+  /// Quay lại app thì tải tiếp những truyện đang tải dở.
+  late final _life = AppLifecycleListener(onResume: () => AppScope.of(context).novels.resume().ignore());
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_source != null) return;
     final s = AppScope.of(context);
     _source = Listenable.merge([s.novels, s.changed])..addListener(_load);
+    _life;
     _load();
   }
 
   @override
   void dispose() {
+    _life.dispose();
     _source?.removeListener(_load);
     super.dispose();
   }

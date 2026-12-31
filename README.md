@@ -44,7 +44,8 @@ Nguồn và giấy phép dữ liệu: `assets/dict/LICENSES.txt`.
 
 ## Giọng đọc
 
-Người dùng tải giọng trong app; tệp lấy từ trang phát hành sherpa-onnx, có kiểm mã băm.
+Người dùng tải giọng trong app, có kiểm mã băm. Giọng Hà Nội (Khánh Vy, Phương Linh) là mô hình KorvaTTS đã nén 8 bit, nằm ở nhánh `giong`; VAIS lấy từ trang phát hành sherpa-onnx.
+`lib/services/prosody.dart` chia đoạn văn thành từng hơi, đặt khoảng nghỉ, lấy hơi, và cân độ to. Mô hình luôn chạy ở nhịp 1,25 (chậm hơn thì hay nuốt chữ); nhanh chậm theo ý người nghe được chỉnh lúc phát.
 Nguồn và giấy phép: `assets/dict/VOICES.txt`. Thử với mô hình thật trên Linux:
 
     VOICES=<thư mục chứa các tệp đã tải> \
@@ -57,7 +58,8 @@ Nguồn và giấy phép: `assets/dict/VOICES.txt`. Thử với mô hình thật
 |---|---|
 | `lib/services/extractor.dart` | Nhận diện mục lục, nội dung chương, nút chương sau |
 | `lib/services/page_fetcher.dart` | Tải HTML; trang dựng bằng JavaScript thì tải qua WebView |
-| `lib/services/novel_service.dart` | Hàng tải, dừng / tải tiếp, cập nhật chương mới |
+| `lib/services/novel_service.dart` | Tải song song tới hết truyện, chậm lại khi trang quá tải, tải tiếp, cập nhật chương mới |
+| `lib/services/background.dart` | Giữ việc tải chạy khi tắt màn hình |
 | `lib/services/file_import.dart` | Đọc EPUB, TXT, HTML, ZIP |
 | `lib/services/narration.dart` | Đọc thành tiếng, chạy nền |
 | `lib/services/voices.dart`, `neural_speaker.dart` | Tải và chạy giọng nữ trên máy (sherpa-onnx) |

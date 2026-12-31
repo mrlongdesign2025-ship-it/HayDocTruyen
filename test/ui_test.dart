@@ -124,14 +124,43 @@ void main() {
       await t.tap(find.text('Giọng đọc'));
       await wait();
       expect(find.text('Tải 22 MB'), findsOneWidget);
-      expect(find.text('Tải 129 MB'), findsOneWidget);
+      expect(find.text('Tải 110 MB'), findsOneWidget);
+      expect(find.text('Đọc truyền cảm'), findsOneWidget);
       await shot('giong-doc');
       await t.tapAt(const Offset(30, 30));
       await wait();
       await tab('Thư viện');
       await shot('thu-vien');
 
+      // Nhấn giữ: truyện web cập nhật được, truyện từ file thì không; xoá phải hỏi lại.
+      await t.runAsync(() => s.novels.addNovel(const NovelInfo(title: 'Kiếm Lai', sourceUrl: 'https://a.vn/kiem-lai/', chapters: [ChapterRef('Chương 1', 'https://a.vn/kiem-lai/1')])));
+      await wait();
+      await t.longPress(find.bySemanticsLabel(RegExp('^Kiếm Lai')).first);
+      await wait();
+      expect(find.text('Tải tiếp từ chương 1 tới hết'), findsOneWidget);
+      expect(find.text('Còn 1 chương chưa tải'), findsOneWidget);
+      await shot('nhan-giu');
+      await t.tap(find.text('Xoá truyện'));
+      await wait();
+      await t.tap(find.text('Giữ lại'));
+      await wait();
+      expect(find.bySemanticsLabel(RegExp('^Kiếm Lai')), findsOneWidget);
+      await t.longPress(find.bySemanticsLabel(RegExp('^Kiếm Lai')).first);
+      await wait();
+      await t.tap(find.text('Xoá truyện'));
+      await wait();
+      await t.tap(find.widgetWithText(FilledButton, 'Xoá truyện'));
+      await wait();
+      expect(find.bySemanticsLabel(RegExp('^Kiếm Lai')), findsNothing);
+      await t.longPress(find.bySemanticsLabel(RegExp('^Truyện Kiều')).first);
+      await wait();
+      expect(find.textContaining('không có nguồn để cập nhật'), findsOneWidget);
+      await t.tapAt(const Offset(30, 30));
+      await wait();
+
       // Truyện Trung: dịch nhanh, đổi về bản gốc, nghe.
+      await t.ensureVisible(find.bySemanticsLabel(RegExp('^Thanh Thạch Sơn Hạ')).first);
+      await wait();
       await t.tap(find.bySemanticsLabel(RegExp('^Thanh Thạch Sơn Hạ')).first);
       await wait();
       await shot('truyen');
@@ -213,7 +242,8 @@ void main() {
       final ctx = t.element(find.byType(HomeShell));
       Navigator.push(ctx, MaterialPageRoute<void>(builder: (_) => ExtractScreen(url: 'https://a.vn/mau/', html: page)));
       await wait();
-      expect(find.text('Tải 42 chương'), findsOneWidget);
+      expect(find.textContaining('Tải hết truyện'), findsOneWidget);
+      expect(find.textContaining('42'), findsWidgets);
       await shot('boc-tach');
 
       await t.pumpWidget(const SizedBox());

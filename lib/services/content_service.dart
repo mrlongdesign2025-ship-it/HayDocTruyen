@@ -55,11 +55,11 @@ class ContentService {
   void forget(int bookId) => _names.remove(bookId);
 
   /// Nội dung gốc; chương chưa tải thì lấy từ trang nguồn rồi lưu lại.
-  Future<String> source(ChapterRow ch) async {
+  Future<String> source(ChapterRow ch, [String? selector]) async {
     final saved = await db.content(ch.id);
     if (saved != null) return saved;
     if (ch.url == null) throw const TranslateException('Chương không có nội dung.');
-    final r = await novels.readChapter(ch.url!);
+    final r = await novels.readChapter(ch.url!, selector);
     if (!r.isUsable) {
       throw TranslateException(
         r.looksLocked
@@ -67,12 +67,12 @@ class ContentService {
             : 'Không nhận ra nội dung chương.',
       );
     }
-    await db.saveContent(ch.id, r.text);
+    await db.saveContent(ch.id, r.text, r.nextUrl);
     return r.text;
   }
 
   Future<ChapterText> load(Book book, ChapterRow ch, ReadMode mode, {void Function(String soFar)? onText}) async {
-    if (!book.isChinese) return ChapterText(ch.title, _split(await source(ch)), 'vi-VN');
+    if (!book.isChinese) return ChapterText(ch.title, _split(await source(ch, book.selector)), 'vi-VN');
     if (mode == ReadMode.ai) {
       final done = await db.translated(ch.id);
       if (done != null) return ChapterText(done.$1, _split(done.$2), 'vi-VN');
@@ -80,7 +80,7 @@ class ContentService {
         throw const TranslateException('Chưa có khoá API cho Dịch AI. Thêm khoá trong tab Cá nhân.');
       }
     }
-    final text = await source(ch);
+    final text = await source(ch, book.selector);
     switch (mode) {
       case ReadMode.original:
         return ChapterText(ch.title, _split(text), 'zh-CN');

@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../models.dart';
+import '../services/extractor.dart';
 import '../translate/quick_translator.dart';
 
 /// Tủ truyện offline (SQLite).
@@ -18,10 +19,11 @@ class LibraryDb {
     final db = await (factory ?? databaseFactory).openDatabase(
       p.join(dir, 'library.db'),
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
         onUpgrade: (d, from, _) async {
           if (from < 2) await _v2(d);
+          if (from < 3) await _v3(d);
         },
         onCreate: (d, _) async {
           await d.execute(
@@ -43,6 +45,7 @@ class LibraryDb {
             'CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)',
           );
           await _v2(d);
+          await _v3(d);
         },
       ),
     );
@@ -66,6 +69,13 @@ class LibraryDb {
     await d.execute('''CREATE TABLE reading_log(
       day TEXT PRIMARY KEY, seconds INTEGER NOT NULL DEFAULT 0,
       chapters INTEGER NOT NULL DEFAULT 0)''');
+  }
+
+  static Future<void> _v3(Database d) async {
+    for (final c in ['until_end INTEGER NOT NULL DEFAULT 1', 'job INTEGER NOT NULL DEFAULT 0', 'selector TEXT']) {
+      await d.execute('ALTER TABLE books ADD COLUMN $c');
+    }
+    await d.execute('ALTER TABLE chapters ADD COLUMN next_url TEXT');
   }
 
   Future<void> close() => _db.close();
@@ -103,6 +113,7 @@ class LibraryDb {
         'description': n.description,
         'source_url': n.sourceUrl,
         'genres': n.genres.join('|'),
+        'until_end': n.untilEnd ? 1 : 0,
         ..._lang('${n.title} ${n.chapters.take(20).map((c) => c.title).join(' ')}'),
         'touched_at': _now,
       });
@@ -115,13 +126,13 @@ class LibraryDb {
         whereArgs: [id],
       );
       for (final r in rows) {
-        known.add('${r['url']}');
+        known.add(Extractor.urlKey('${r['url']}'));
         if ((r['idx'] as int) >= next) next = (r['idx'] as int) + 1;
       }
     }
     final b = t.batch();
     for (final c in n.chapters) {
-      if (!known.add(c.url)) continue;
+      if (!known.add(Extractor.urlKey(c.url))) continue;
       b.insert('chapters', {
         'book_id': id,
         'idx': next++,
@@ -139,6 +150,19 @@ class LibraryDb {
 
   Future<void> setMode(int id, ReadMode m) =>
       _db.update('books', {'mode': m.name}, where: 'id=?', whereArgs: [id]);
+
+  /// Ghi nhớ việc đang tải để mở lại app thì tải tiếp.
+  Future<void> setJob(int id, {bool? running, bool? untilEnd, String? selector}) => _db.update(
+    'books',
+    {
+      if (running != null) 'job': running ? 1 : 0,
+      if (untilEnd != null) 'until_end': untilEnd ? 1 : 0,
+      'selector': ?selector,
+      'touched_at': _now,
+    },
+    where: 'id=?',
+    whereArgs: [id],
+  );
 
   Future<void> setSaved(int id, bool v) =>
       _db.update('books', {'saved': v ? 1 : 0}, where: 'id=?', whereArgs: [id]);
@@ -235,7 +259,7 @@ class LibraryDb {
 
   Future<List<ChapterRow>> chapters(int bookId, {bool missing = false}) async =>
       (await _db.rawQuery(
-            '''SELECT id, idx, title, url, content IS NOT NULL AS ok
+            '''SELECT id, idx, title, url, next_url, content IS NOT NULL AS ok
             FROM chapters WHERE book_id=? ${missing ? 'AND content IS NULL' : ''}
             ORDER BY idx''',
             [bookId],
@@ -247,6 +271,7 @@ class LibraryDb {
               r['title'] as String,
               r['url'] as String?,
               r['ok'] == 1,
+              r['next_url'] as String?,
             ),
           )
           .toList();
@@ -261,41 +286,32 @@ class LibraryDb {
     return r.isEmpty ? null : r.first['content'] as String?;
   }
 
-  Future<void> saveContent(int chapterId, String text) => _db.update(
+  Future<void> saveContent(int chapterId, String text, [String? nextUrl]) => _db.update(
     'chapters',
-    {'content': text},
+    {'content': text, 'next_url': ?nextUrl},
     where: 'id=?',
     whereArgs: [chapterId],
   );
 
-  /// Nối thêm một chương vào cuối (chế độ lần theo nút "chương sau").
-  /// Trả về false nếu truyện đã có chương với URL này.
-  Future<bool> appendChapter(
-    int bookId,
-    String title,
-    String url,
-    String text,
-  ) => _db.transaction((t) async {
-    final dup = await t.query(
-      'chapters',
-      columns: ['id'],
-      where: 'book_id=? AND url=?',
-      whereArgs: [bookId, url],
-    );
-    if (dup.isNotEmpty) return false;
-    final m = await t.rawQuery(
-      'SELECT COALESCE(MAX(idx),-1)+1 AS n FROM chapters WHERE book_id=?',
-      [bookId],
-    );
-    await t.insert('chapters', {
-      'book_id': bookId,
-      'idx': m.first['n'],
-      'title': title,
-      'url': url,
-      'content': text,
-    });
-    return true;
-  });
+  /// Chèn một chương vào ngay sau vị trí [after]; null là nối vào cuối.
+  /// Trả về null nếu truyện đã bị xoá hoặc đã có chương với địa chỉ này.
+  Future<ChapterRow?> insertChapter(int bookId, String title, String url, String text, {int? after, String? nextUrl}) =>
+      _db.transaction((t) async {
+        final rows = await t.query('chapters', columns: ['idx', 'url'], where: 'book_id=?', whereArgs: [bookId], orderBy: 'idx');
+        final key = Extractor.urlKey(url);
+        if (rows.any((r) => r['url'] != null && Extractor.urlKey(r['url'] as String) == key)) return null;
+        if ((await t.query('books', columns: ['id'], where: 'id=?', whereArgs: [bookId])).isEmpty) return null;
+        final end = rows.isEmpty ? 0 : (rows.last['idx'] as int) + 1;
+        final at = after == null ? end : after + 1;
+        if (at < end) {
+          // Đi vòng qua số âm để không đụng ràng buộc thứ tự duy nhất.
+          await t.rawUpdate('UPDATE chapters SET idx=-idx-2 WHERE book_id=? AND idx>=?', [bookId, at]);
+          await t.rawUpdate('UPDATE chapters SET idx=-idx-1 WHERE book_id=? AND idx<0', [bookId]);
+          await t.rawUpdate('UPDATE books SET last_chapter=last_chapter+1 WHERE id=? AND last_chapter>=?', [bookId, at]);
+        }
+        final id = await t.insert('chapters', {'book_id': bookId, 'idx': at, 'title': title, 'url': url, 'content': text, 'next_url': nextUrl});
+        return ChapterRow(id, at, title, url, true, nextUrl);
+      });
 
   Future<void> saveProgress(int bookId, int idx, double offset) => _db.update(
     'books',

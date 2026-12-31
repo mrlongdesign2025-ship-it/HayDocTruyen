@@ -26,8 +26,8 @@ class Extractor {
     caseSensitive: false,
   );
   static final _nextText = RegExp(
-    r'^\W*(?:chương\s*(?:sau|tiếp|kế|tới)|(?:trang\s*)?tiếp(?:\s*theo)?|sau|'
-    r'next(?:\s*chap(?:ter)?)?|下一[章节]|下[章节])\W*$',
+    r'^\W*(?:(?:đọc\s*)?chương\s*(?:sau|tiếp(?:\s*theo)?|kế(?:\s*tiếp)?|tới)|(?:trang\s*)?tiếp(?:\s*theo)?|sau|'
+    r'next(?:\s*chap(?:ter)?)?|下一[章节節话話回]|下[章节節]|[后後]一章)\W*$',
     caseSensitive: false,
     unicode: true,
   );
@@ -77,6 +77,14 @@ class Extractor {
     'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'pre', 'center',
   };
 
+  /// Link dẫn tới mục lục đầy đủ khi trang giới thiệu chỉ liệt kê vài chương.
+  static final _fullToc = RegExp(
+    r'^\W*(?:(?:xem\s*)?(?:tất cả|toàn bộ|đầy đủ|thêm)\s*(?:các\s*|danh sách\s*)?chương|(?:xem\s*)?danh sách chương|(?:xem\s*)?mục lục(?:\s*đầy đủ)?|'
+    r'(?:查看|点击|點擊)?(?:全部|完整|所有|更多)(?:章节|章節|目录|目錄)(?:列表)?|(?:查看|章节|章節)(?:目录|目錄|列表)|目录|目錄)\W*$',
+    caseSensitive: false,
+    unicode: true,
+  );
+
   static bool isChapterLabel(String s) => _chapText.hasMatch(s);
   static String _norm(String s) =>
       s.replaceAll(RegExp(r'[\s\u00a0\u200b\ufeff]+'), ' ').trim();
@@ -123,6 +131,7 @@ class Extractor {
       sourceUrl: page.toString(),
       chapters: _chapterLinks(doc, base, page),
       morePages: _tocPages(doc, base, page),
+      fullToc: _fullTocUrl(doc, base, page),
     );
   }
 
@@ -346,16 +355,51 @@ class Extractor {
     final all = <(double?, ChapterRef)>[];
     for (final p in pages) {
       for (final c in p) {
-        if (seen.add(c.url)) all.add((_number(c.title, Uri.parse(c.url)), c));
+        if (seen.add(urlKey(c.url))) all.add((_number(c.title, Uri.parse(c.url)), c));
       }
     }
     return sortChapters(all);
+  }
+
+  /// Khoá so sánh địa chỉ: bỏ khác biệt http/https, www, dấu / cuối và chữ hoa.
+  static String urlKey(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null) return url;
+    final path = u.path.replaceFirst(RegExp(r'/+$'), '');
+    return '${_host(u)}${u.hasPort ? ':${u.port}' : ''}$path${u.hasQuery ? '?${u.query}' : ''}'.toLowerCase();
+  }
+
+  /// Số chương theo tên hoặc theo địa chỉ; null nếu không đánh số.
+  static double? chapterNumber(String title, String url) {
+    final u = Uri.tryParse(url);
+    return u == null ? null : _number(title, u);
+  }
+
+  /// Đoán địa chỉ chương kế khi trang không có nút "chương sau" đọc được:
+  /// .../chuong-12 → .../chuong-13. Chỉ dùng khi sau số không còn tên chương.
+  static String? guessNext(String url) {
+    final m = RegExp(r'^(.*(?:chuong|chapter|chap|hoi)[-_/]?)(\d+)(/?|\.html?)$', caseSensitive: false).firstMatch(url);
+    if (m == null) return null;
+    final next = '${int.parse(m[2]!) + 1}'.padLeft(m[2]!.length, '0');
+    return '${m[1]}$next${m[3]}';
+  }
+
+  static String? _fullTocUrl(Document doc, Uri base, Uri page) {
+    for (final a in doc.querySelectorAll('a[href]')) {
+      if (!_fullToc.hasMatch(_norm(a.text))) continue;
+      final u = _resolve(base, a.attributes['href']);
+      if (u == null || _host(u) != _host(page) || u == page || u.path.length < 2) continue;
+      return u.toString();
+    }
+    return null;
   }
 
   static final _pageNo = RegExp(
     r'(?:trang[-/]|page[-/]|[?&](?:page|trang|p)=)(\d+)',
     caseSensitive: false,
   );
+
+  static int? pageNumber(String url) => int.tryParse(_pageNo.allMatches(url).lastOrNull?.group(1) ?? '');
 
   static List<String> _tocPages(Document doc, Uri base, Uri page) {
     // Kiểu trang Trung Quốc: chọn trang mục lục bằng <select>.
@@ -368,7 +412,7 @@ class Extractor {
     }
     if (options.length > 1) {
       options.remove(page.toString());
-      return options.take(500).toList();
+      return options.take(2000).toList();
     }
     final self = page.toString();
     final root = self
@@ -394,7 +438,7 @@ class Extractor {
         int.tryParse(_pageNo.allMatches(self).lastOrNull?.group(1) ?? '') ?? 1;
     final digits = m.group(1)!.length;
     return [
-      for (var i = 1; i <= min(last, 500); i++)
+      for (var i = 1; i <= min(last, 2000); i++)
         if (i != cur) sample.replaceRange(m.end - digits, m.end, '$i'),
     ];
   }
@@ -477,13 +521,14 @@ class Extractor {
   static String? _nextUrl(Document d, Uri base, Uri page) {
     final cand = [
       ...d.querySelectorAll('a[rel~="next"],link[rel~="next"]'),
-      ...d.querySelectorAll('a#next_chap,a#next-chap,a.next-chap,a.next_page'),
+      ...d.querySelectorAll('a#next_chap,a#next-chap,a#nextChap,a#next_url,a#linkNext,a.next-chap,a.next-chapter,a.next_page'),
       ...d
           .querySelectorAll('a[href]')
           .where(
             (a) =>
                 _nextText.hasMatch(_norm(a.text)) ||
-                _nextText.hasMatch(_norm(a.attributes['title'] ?? '')),
+                _nextText.hasMatch(_norm(a.attributes['title'] ?? '')) ||
+                _nextText.hasMatch(_norm(a.attributes['aria-label'] ?? '')),
           ),
     ];
     for (final a in cand) {
@@ -494,6 +539,12 @@ class Extractor {
           (_chapHref.hasMatch(u.toString()) || _sibling(u, page))) {
         return u.toString();
       }
+    }
+    // Nút bấm chuyển trang bằng JavaScript: onclick="location.href='...'".
+    for (final e in d.querySelectorAll('[onclick]')) {
+      if (!_nextText.hasMatch(_norm(e.text))) continue;
+      final u = _resolve(base, RegExp('''location[^'"]*['"]([^'"]+)['"]''').firstMatch(e.attributes['onclick']!)?.group(1));
+      if (u != null && _host(u) == _host(page) && u != page.removeFragment()) return u.toString();
     }
     return null;
   }

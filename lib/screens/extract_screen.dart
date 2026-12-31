@@ -130,12 +130,14 @@ class _ExtractScreenState extends State<ExtractScreen> {
           n.copyWith(
             title: title,
             chapters: n.chapters.sublist(r.start.round() - 1, r.end.round()),
+            // Chọn tới mục cuối nghĩa là muốn tải hết, kể cả chương chưa liệt kê.
+            untilEnd: r.end.round() == n.chapters.length,
           ),
         );
         scope.novels.download(id, selector: sel);
       } else {
         id = await scope.novels.addFromChapter(widget.url, _single!, title);
-        scope.novels.followNext(id, selector: sel);
+        scope.novels.download(id, selector: sel);
       }
     } catch (e) {
       if (mounted) {
@@ -182,7 +184,9 @@ class _ExtractScreenState extends State<ExtractScreen> {
                   icon: const Icon(Icons.download),
                   label: Text(
                     _novel != null
-                        ? 'Tải ${(_range!.end - _range!.start).round() + 1} chương'
+                        ? _range!.start == 1 && _range!.end.round() == _novel!.chapters.length
+                              ? 'Tải hết truyện'
+                              : 'Tải ${(_range!.end - _range!.start).round() + 1} chương'
                         : 'Tải từ chương này trở đi',
                   ),
                 ),
@@ -237,7 +241,8 @@ class _ExtractScreenState extends State<ExtractScreen> {
             ),
           ),
         if (n.author.isNotEmpty) Text('Tác giả: ${_vi(n.author, name: true)}'),
-        Text('Tìm thấy ${n.chapters.length} chương'),
+        Text('Tìm thấy ${n.chapters.length} chương trong mục lục'),
+        const Text('Nếu trang chỉ liệt kê một phần, app tự lần theo nút chương sau tới khi hết truyện.', style: TextStyle(color: C.muted, fontSize: 13)),
         if (_vi(n.title, name: true) != n.title) Text('Truyện tiếng Trung: ${_vi(n.title, name: true)}. Tải về rồi đọc bản dịch trong app.', style: const TextStyle(color: C.muted)),
         if (n.chapters.length > 1) ...[
           const SizedBox(height: 16),

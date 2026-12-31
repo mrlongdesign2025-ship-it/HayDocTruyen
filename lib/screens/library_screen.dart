@@ -55,7 +55,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             children: [for (final (i, f) in _filters.indexed) Pill(f, selected: i == _filter, onTap: () => setState(() => _filter = i))],
           ),
         ),
-        const SizedBox(height: 20),
+        if (widget.books.isEmpty)
+          const SizedBox(height: 20)
+        else
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 14, 20, 14),
+            child: Text('Nhấn giữ một truyện để cập nhật chương mới hoặc xoá.', style: TextStyle(color: C.muted, fontSize: 13)),
+          ),
         if (list.isEmpty)
           EmptyState(
             title: widget.books.isEmpty ? 'Thư viện đang trống' : 'Không có truyện phù hợp',

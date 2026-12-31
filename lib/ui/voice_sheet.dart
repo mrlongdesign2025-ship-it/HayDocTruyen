@@ -92,7 +92,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
                 if (err != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(err, style: const TextStyle(color: Color(0xFFB3261E)))),
                 if (ok)
                   for (final f in FemaleVoice.values)
-                    if (f.pack == v) voice(f.name, f.label),
+                    if (f.pack == v) voice(f.name, f.label, f.note),
               ],
             ),
           );
@@ -109,7 +109,14 @@ class _VoiceSheetState extends State<VoiceSheet> {
                 const SizedBox(height: 4),
                 const Text('Tải một lần, sau đó nghe không cần mạng. Bấm vào giọng để nghe thử.', style: TextStyle(color: C.muted, height: 1.4)),
                 const SizedBox(height: 14),
-                for (final v in VoicePack.values) pack(v),
+                for (final v in s.voices.offered) pack(v),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  title: const Text('Đọc truyền cảm', style: bold),
+                  subtitle: const Text('Lấy hơi ở câu dài, lên xuống giọng theo lời thoại'),
+                  value: s.settings.feeling,
+                  onChanged: (v) => s.narration.setFeeling(v),
+                ),
                 const SizedBox(height: 6),
                 const Text('Giọng có sẵn trên máy', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                 voice('', 'Mặc định của máy'),

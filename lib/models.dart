@@ -17,6 +17,12 @@ class NovelInfo {
   /// Các trang mục lục còn lại (nếu mục lục bị chia trang).
   final List<String> morePages;
 
+  /// Trang mục lục đầy đủ, khi trang này chỉ liệt kê vài chương.
+  final String? fullToc;
+
+  /// Tải tới chương cuối cùng của truyện, kể cả chương trang chưa liệt kê.
+  final bool untilEnd;
+
   const NovelInfo({
     required this.title,
     required this.sourceUrl,
@@ -26,9 +32,11 @@ class NovelInfo {
     this.genres = const [],
     this.chapters = const [],
     this.morePages = const [],
+    this.fullToc,
+    this.untilEnd = true,
   });
 
-  NovelInfo copyWith({String? title, List<ChapterRef>? chapters}) => NovelInfo(
+  NovelInfo copyWith({String? title, List<ChapterRef>? chapters, bool? untilEnd}) => NovelInfo(
     title: title ?? this.title,
     sourceUrl: sourceUrl,
     author: author,
@@ -36,6 +44,7 @@ class NovelInfo {
     coverUrl: coverUrl,
     genres: genres,
     chapters: chapters ?? this.chapters,
+    untilEnd: untilEnd ?? this.untilEnd,
   );
 }
 
@@ -82,6 +91,13 @@ class Book {
   final List<String> genres;
   final bool saved;
 
+  /// Lấy tiếp tới chương mới nhất, thay vì dừng ở khoảng chương đã chọn.
+  final bool untilEnd;
+
+  /// Đang tải dở; mở lại app thì tự tải tiếp.
+  final bool downloading;
+  final String? selector;
+
   /// 'zh' nếu là truyện tiếng Trung.
   final String lang;
   final ReadMode mode;
@@ -99,6 +115,9 @@ class Book {
     required this.downloaded,
     this.genres = const [],
     this.saved = false,
+    this.untilEnd = true,
+    this.downloading = false,
+    this.selector,
     this.lang = 'vi',
     this.mode = ReadMode.original,
   });
@@ -122,6 +141,9 @@ class Book {
     downloaded: (r['downloaded'] as int?) ?? 0,
     genres: (r['genres'] as String).split('|').where((g) => g.isNotEmpty).toList(),
     saved: r['saved'] == 1,
+    untilEnd: r['until_end'] == 1,
+    downloading: r['job'] == 1,
+    selector: r['selector'] as String?,
     lang: r['lang'] as String,
     mode: ReadMode.values.asNameMap()[r['mode']] ?? ReadMode.original,
   );
@@ -133,7 +155,10 @@ class ChapterRow {
   final String title;
   final String? url;
   final bool hasContent;
-  const ChapterRow(this.id, this.idx, this.title, this.url, this.hasContent);
+
+  /// Địa chỉ chương kế ghi trong trang nguồn, biết được khi đã tải.
+  final String? nextUrl;
+  const ChapterRow(this.id, this.idx, this.title, this.url, this.hasContent, [this.nextUrl]);
 }
 
 /// Chương đọc từ file (EPUB/TXT/HTML), đã có sẵn nội dung.

@@ -18,6 +18,9 @@ abstract class Speaker {
 
   /// Báo trước câu kế tiếp để chuẩn bị, tránh khoảng lặng giữa hai câu.
   void prepare(String text) {}
+
+  /// Lặng thêm giữa hai đoạn. Giọng của máy đã tự nghỉ nên không cần.
+  Future<void> rest(double seconds) async {}
   Future<void> stop();
 }
 
@@ -147,6 +150,7 @@ class Narration extends ChangeNotifier {
         if (line == 0 && run == _run) {
           if (now.isNotEmpty) speaker.prepare(now.first);
           await speaker.speak(t.title);
+          if (run == _run) await speaker.rest(.6);
         }
         while (run == _run && line < t.lines.length) {
           notifyListeners();
@@ -159,6 +163,8 @@ class Narration extends ChangeNotifier {
             await done;
           }
           now = after;
+          if (run != _run) return;
+          await speaker.rest(.25);
           if (run != _run) return;
           line++;
           if (sleepAt != null && DateTime.now().isAfter(sleepAt!)) return await pause();
@@ -280,6 +286,8 @@ class Narration extends ChangeNotifier {
 
   Future<void> setRate(double r) => _jump(() => settings.update(() => settings.speechRate = r));
 
+  Future<void> setFeeling(bool v) => _jump(() => settings.update(() => settings.feeling = v));
+
   /// Đổi giọng: đang nghe thì đọc tiếp bằng giọng mới, không thì đọc thử một câu.
   Future<void> setVoice(String id, {bool sample = true}) async {
     if (playing) return _jump(() => settings.update(() => settings.voice = id));
@@ -288,7 +296,7 @@ class Narration extends ChangeNotifier {
     if (!sample) return;
     try {
       await speaker.configure('vi-VN', settings.speechRate);
-      await speaker.speak('Xin chào, mình sẽ đọc truyện cho bạn nghe.');
+      await speaker.speak('Đêm xuống, gió khẽ lay ngoài hiên. Nàng mỉm cười, nhẹ nhàng nói: “Để ta kể cho ngươi nghe một câu chuyện.”');
     } catch (e) {
       error = '$e';
       notifyListeners();

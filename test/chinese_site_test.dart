@@ -65,7 +65,7 @@ void main() {
 
     final u = 'http://127.0.0.1:${server.port}/book/12/108.html';
     final chain = await svc.addFromChapter(u, await svc.readChapter(u), 'x');
-    await svc.followNext(chain);
+    await svc.download(chain);
     expect((await db.chapters(chain)).map((c) => c.title), [for (var i = 8; i <= 12; i++) '第$i章 风起']);
     await db.close();
     await server.close(force: true);

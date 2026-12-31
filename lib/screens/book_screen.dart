@@ -4,6 +4,7 @@ import '../app_scope.dart';
 import '../models.dart';
 import '../services/novel_service.dart';
 import '../ui/art.dart';
+import '../ui/book_menu.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'names_screen.dart';
@@ -70,34 +71,8 @@ class _BookScreenState extends State<BookScreen> {
   }
 
   Future<void> _delete() async {
-    final s = AppScope.of(context);
     final nav = Navigator.of(context);
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Xoá truyện?'),
-        content: Text('"${s.title(_book!)}" cùng các chương đã tải và bản dịch sẽ bị xoá khỏi máy.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Giữ lại')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Xoá truyện')),
-        ],
-      ),
-    );
-    if (yes != true || !mounted) return;
-    if (s.narration.book?.id == widget.bookId) await s.narration.stop();
-    await s.db.deleteBook(widget.bookId);
-    s.content.forget(widget.bookId);
-    nav.pop();
-    s.touch();
-  }
-
-  Future<void> _sync() async {
-    try {
-      await AppScope.of(context).novels.refresh(_book!);
-      if (mounted) showMessage(context, 'Đã kiểm tra chương mới.');
-    } catch (e) {
-      if (mounted) showMessage(context, '$e');
-    }
+    if (await deleteBook(context, _book!)) nav.pop();
   }
 
   void _chapterSheet() => showModalBottomSheet<void>(
@@ -155,13 +130,13 @@ class _BookScreenState extends State<BookScreen> {
             style: IconButton.styleFrom(backgroundColor: glass, fixedSize: const Size.square(48)),
             onSelected: (f) => f(),
             itemBuilder: (_) => [
-              if (b.sourceUrl != null && !running) PopupMenuItem(value: _sync, child: const Text('Kiểm tra chương mới')),
+              if (b.sourceUrl != null && !running) PopupMenuItem(value: () => updateBook(context, _book!), child: const Text('Cập nhật chương mới')),
               if (b.isChinese)
                 PopupMenuItem(
                   value: () => push<void>(context, NamesScreen(book: b)).then((_) => _load()),
                   child: const Text('Bảng tên riêng'),
                 ),
-              PopupMenuItem(enabled: !running, value: _delete, child: const Text('Xoá truyện')),
+              PopupMenuItem(value: _delete, child: const Text('Xoá truyện')),
             ],
           ),
         ],
@@ -330,7 +305,7 @@ class _BookScreenState extends State<BookScreen> {
           children: [
             Expanded(
               child: Text(
-                running ? 'Đang tải chương ${b.downloaded + 1}/${b.total}' : 'Còn ${b.total - b.downloaded} chương chưa tải',
+                running ? 'Đã tải ${b.downloaded}/${b.total} chương' : b.complete ? 'Đã tải ${b.total} chương' : 'Còn ${b.total - b.downloaded} chương chưa tải',
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
               ),
             ),
@@ -342,6 +317,7 @@ class _BookScreenState extends State<BookScreen> {
           ],
         ),
         ClipRRect(borderRadius: BorderRadius.circular(9), child: LinearProgressIndicator(value: b.total == 0 ? null : b.downloaded / b.total, minHeight: 6, backgroundColor: Colors.white24)),
+        if (running && st?.note != null) ...[const SizedBox(height: 10), Text(st!.note!, style: const TextStyle(color: Colors.white, fontSize: 13))],
         if (st?.error != null) ...[const SizedBox(height: 10), Text(st!.error!, style: const TextStyle(color: Colors.white, fontSize: 13))],
       ],
     ),

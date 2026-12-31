@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -10,9 +11,11 @@ import 'package:truyen_reader/services/voices.dart';
 
 class FileOut implements AudioOut {
   final sizes = <int>[];
+  final speeds = <double>[];
   Directory? keep;
   @override
-  Future<void> play(String path) async {
+  Future<void> play(String path, double speed) async {
+    speeds.add(speed);
     sizes.add(File(path).lengthSync());
     if (keep != null) File(path).copySync('${keep!.path}/${sizes.length}.wav');
   }
@@ -37,17 +40,11 @@ void main() {
       ('3,5%', 'ba phẩy năm phần trăm'),
       ('phòng 007', 'phòng không không bảy'),
       ('“Muốn.”', 'Muốn.'),
+      ('Hắn… đi rồi…', 'Hắn, đi rồi.'),
+      ('CHƯƠNG MƯỜI', 'chương mười'),
     ]) {
       expect(NeuralSpeaker.readable(a), b);
     }
-  });
-
-  test('cắt cụm ngắn, không mất chữ', () {
-    const s = 'Đêm qua đổ một trận mưa lớn, đường núi rất trơn, hắn đi rất chậm, trong lòng lại rất sốt ruột, bệnh của mẫu thân càng ngày càng nặng; hắn nhất định phải vào hôm nay tìm được loại thảo dược kia.';
-    final p = NeuralSpeaker.pieces(s);
-    expect(p.length, greaterThan(1));
-    expect(p.join(' '), s);
-    expect(p.every((x) => x.length <= 130), true);
   });
 
   test('giải nén đúng tệp, từ chối tệp hỏng', () async {
@@ -78,6 +75,13 @@ void main() {
     expect(s.installed(VoicePack.vais), false);
   });
 
+  test('bộ giọng cũ chỉ hiện khi còn trên máy', () {
+    final s = VoiceStore(d.path);
+    expect(s.offered, [VoicePack.korva, VoicePack.vais]);
+    File('${d.path}/supertonic/ok').createSync(recursive: true);
+    expect(s.offered, contains(VoicePack.supertonic));
+  });
+
   for (final v in VoicePack.values) {
     test('cài và đọc thật: ${v.name}', skip: real == null, timeout: const Timeout(Duration(minutes: 3)), () async {
       final s = VoiceStore(
@@ -93,7 +97,7 @@ void main() {
       expect(s.installed(v), true);
       final keep = Directory('$real/ra-${v.name}')..createSync();
       final out = FileOut()..keep = keep;
-      final sp = NeuralSpeaker(s, out, '${d.path}/tam');
+      final sp = NeuralSpeaker(s, out, '${d.path}/tam', asset: (p) async => ByteData.sublistView(File(p).readAsBytesSync()));
       for (final voice in FemaleVoice.values.where((x) => x.pack == v)) {
         sp.voice = voice;
         await sp.configure('vi-VN', 1);

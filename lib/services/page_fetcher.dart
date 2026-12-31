@@ -1,14 +1,24 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:io' show IOException;
 import 'dart:typed_data';
 
 import 'package:charset/charset.dart' show gbk;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
 
+/// Vì sao không tải được: quyết định nên chờ, bỏ qua hay báo lỗi.
+enum FetchFailure { network, busy, gone, other }
+
 class FetchException implements Exception {
   final String message;
-  const FetchException(this.message);
+  final FetchFailure kind;
+  final Duration? retryAfter;
+
+  /// Trang nói rõ là đang gọi quá nhanh (429): mở bằng cách khác cũng vô ích.
+  final bool limited;
+  const FetchException(this.message, [this.kind = FetchFailure.other, this.retryAfter, this.limited = false]);
   @override
   String toString() => message;
 }
@@ -39,39 +49,62 @@ class PageFetcher {
 
   /// Tải HTML. Nếu bản tải trực tiếp không dùng được ([usable] trả về false,
   /// thường do trang dựng nội dung bằng JavaScript) thì tải lại bằng WebView.
-  Future<String> html(String url, {bool Function(String html)? usable}) async {
+  Future<String> html(String url, {FutureOr<bool> Function(String html)? usable}) async {
     final uri = Uri.parse(url);
-    bool good(String h) => usable == null || usable(h);
-    if (_needsWebView.contains(uri.host)) return _rendered(url);
+    FutureOr<bool> good(String h) => usable == null ? true : usable(h);
+    if (_needsWebView.contains(uri.host)) {
+      final r = await _tryRendered(url);
+      if (r != null && await good(r)) return r;
+    }
 
     String? direct;
     FetchException? failure;
     try {
       final r = await _get(uri);
       direct = decodeHtml(r.bodyBytes, r.headers['content-type']);
-      if (good(direct)) return direct;
+      if (await good(direct)) return direct;
     } on FetchException catch (e) {
+      if (e.limited) rethrow;
       failure = e;
     }
     final rendered = await _tryRendered(url);
-    if (rendered != null && good(rendered)) {
+    if (rendered != null && await good(rendered)) {
       _needsWebView.add(uri.host);
       return rendered;
     }
+    // Trang đang chặn hoặc mất mạng: báo đúng lý do để nơi gọi chờ rồi thử lại.
+    if (failure != null && failure.kind != FetchFailure.other) throw failure;
     // Cả hai cách đều không đạt: trả bản có được để nơi gọi báo lý do cụ thể.
     return direct ?? rendered ?? (throw failure!);
   }
 
+  /// Mỗi trang dựng bằng WebView rất tốn bộ nhớ nên chỉ mở vài trang cùng lúc.
+  static const _views = 3;
+  int _open = 0;
+  final _waiting = Queue<Completer<void>>();
+
   Future<String?> _tryRendered(String url) async {
+    if (_open >= _views) {
+      final c = Completer<void>();
+      _waiting.add(c);
+      await c.future; // nhận lại chỗ của trang vừa xong
+    } else {
+      _open++;
+    }
     try {
       return await _rendered(url);
     } on FetchException {
       return null;
+    } finally {
+      _waiting.isEmpty ? _open-- : _waiting.removeFirst().complete();
     }
   }
 
   Future<http.Response> _get(Uri uri, {String? referer}) async {
     Object? last;
+    var kind = FetchFailure.other;
+    Duration? after;
+    var limited = false;
     for (var i = 0; i < 3; i++) {
       Duration wait = retryDelay * (i + 1);
       try {
@@ -89,17 +122,30 @@ class PageFetcher {
             .timeout(const Duration(seconds: 30));
         if (r.statusCode == 200) return r;
         last = 'HTTP ${r.statusCode}';
-        if (r.statusCode != 429 && r.statusCode < 500) break;
-        final after = int.tryParse(r.headers['retry-after'] ?? '');
-        if (after != null) wait = Duration(seconds: after.clamp(1, 60));
+        kind = switch (r.statusCode) {
+          404 || 410 => FetchFailure.gone,
+          403 || 408 || 429 || >= 500 => FetchFailure.busy,
+          _ => FetchFailure.other,
+        };
+        limited = r.statusCode == 429;
+        final sec = int.tryParse(r.headers['retry-after'] ?? '');
+        if (sec != null) after = Duration(seconds: sec.clamp(1, 600));
+        // Bị chặn vì gọi nhanh thì gọi lại ngay chỉ làm bị chặn lâu hơn.
+        if (r.statusCode < 500 || (sec ?? 0) > 10) break;
+        if (after != null) wait = after;
       } on TimeoutException {
         last = 'quá thời gian chờ';
+        kind = FetchFailure.network;
       } on http.ClientException catch (e) {
         last = e.message;
+        kind = FetchFailure.network;
+      } on IOException catch (_) {
+        last = 'lỗi kết nối';
+        kind = FetchFailure.network;
       }
       if (i < 2) await Future<void>.delayed(wait);
     }
-    throw FetchException('Không tải được ${uri.host} ($last)');
+    throw FetchException('Không tải được ${uri.host} ($last)', kind, after, limited);
   }
 
   Future<(Uint8List bytes, String? disposition)> file(
@@ -152,8 +198,8 @@ class PageFetcher {
       await done.future.timeout(const Duration(seconds: 40));
       // Chờ JavaScript dựng xong: nội dung chữ ngừng thay đổi.
       var last = -1;
-      for (var i = 0; i < 12; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
+      for (var i = 0; i < 24; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
         final v = await view.webViewController?.evaluateJavascript(
           source: 'document.body ? document.body.innerText.length : 0',
         );

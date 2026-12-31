@@ -10,24 +10,41 @@ import 'package:path/path.dart' as p;
 
 /// Một tệp cần tải của bộ giọng; mã băm để chắc chắn tải đúng và đủ.
 class VoiceFile {
-  const VoiceFile(this.name, this.size, this.sha256);
-  final String name, sha256;
+  const VoiceFile(this.name, this.size, this.sha256, [this.from = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models']);
+  final String name, sha256, from;
   final int size;
-  Uri get url => Uri.parse('https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$name');
+  Uri get url => Uri.parse('$from/$name');
 }
+
+const _korva = 'https://raw.githubusercontent.com/mrlongdesign2025-ship-it/HayDocTruyen/63c17825d7d6c6712ae9affdab6f675c2cf3e952';
 
 /// Bộ giọng nữ phát hành công khai, tải một lần rồi đọc không cần mạng.
 enum VoicePack {
+  korva(
+    'Giọng Hà Nội',
+    'Hai giọng nữ miền Bắc, trẻ và rõ chữ, biết ngắt nghỉ lấy hơi.',
+    'KorvaTTS, Apache 2.0',
+    1.25,
+    [
+      VoiceFile('duration_predictor.int8.onnx', 2632164, '0029af700af3baf018d494145de84fda42e2850358916c4f8d7d793e0f0ba19e', _korva),
+      VoiceFile('text_encoder.int8.onnx', 15655979, '810f74f7d747ec00a671ddab3a05df8d4623c27814a2d6b3a56059dbfd21753f', _korva),
+      VoiceFile('vector_estimator.int8.onnx', 65914298, '7c65afa7953fe1568fac48f4ce53445962ed6f1821fa385688062b47aa772336', _korva),
+      VoiceFile('vocoder.int8.onnx', 25821681, '5552f0ac409ccd5927b86fda5dc1915f71f1f6f9aa9e069b5df1dcfc8cdc3939', _korva),
+      VoiceFile('tts.json', 8493, 'd9b6bd2844a45ecccfd521b2defeaf74d45ea23e8cc099b980c1e0198c7f2365', _korva),
+      VoiceFile('unicode_indexer.bin', 262144, '8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30', _korva),
+      VoiceFile('voice.bin', 103472, 'fea8ffed16748bac00624b534eb3f45692bec2960936bbc55f2a4b1288a11c44', _korva),
+    ],
+  ),
   supertonic(
-    'Supertonic 3',
-    'Năm giọng nữ, đọc rõ nhất. Hợp máy đời mới.',
+    'Supertonic 3 (bộ cũ)',
+    'Năm giọng của bản trước. Có thể xoá sau khi đã tải Giọng Hà Nội.',
     'Supertone, OpenRAIL-M',
     1.35,
     [VoiceFile('sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2', 128774318, '82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427')],
   ),
   vais(
     'Giọng Việt VAIS',
-    'Một giọng nữ người Việt. Nhẹ hơn nhưng có tiếng đọc chưa rõ, dành cho máy đời cũ.',
+    'Một giọng nữ. Nhẹ hơn nhưng có tiếng đọc chưa rõ, dành cho máy đời cũ.',
     'VAIS-1000, CC BY 4.0',
     .8,
     [
@@ -45,8 +62,10 @@ enum VoicePack {
   int get size => files.fold(0, (s, f) => s + f.size);
 }
 
-/// Các giọng nữ trong hai bộ. [sid] là số thứ tự người đọc trong mô hình.
+/// Các giọng nữ trong từng bộ. [sid] là số thứ tự người đọc trong mô hình.
 enum FemaleVoice {
+  khanhVy('Khánh Vy', VoicePack.korva, 0, note: 'Trẻ, trong và nhẹ nhàng', breath: 'khanh_vy'),
+  phuongLinh('Phương Linh', VoicePack.korva, 1, note: 'Ấm, rõ chữ', breath: 'phuong_linh'),
   vais('Nữ VAIS', VoicePack.vais, 0),
   f1('Nữ F1', VoicePack.supertonic, 0),
   f2('Nữ F2', VoicePack.supertonic, 1),
@@ -54,8 +73,12 @@ enum FemaleVoice {
   f4('Nữ F4', VoicePack.supertonic, 3),
   f5('Nữ F5', VoicePack.supertonic, 4);
 
-  const FemaleVoice(this.label, this.pack, this.sid);
+  const FemaleVoice(this.label, this.pack, this.sid, {this.note, this.breath});
   final String label;
+  final String? note;
+
+  /// Tiếng lấy hơi thật của người đọc, trong assets/voice.
+  final String? breath;
   final VoicePack pack;
   final int sid;
 }
@@ -72,6 +95,9 @@ class VoiceStore extends ChangeNotifier {
 
   String dir(VoicePack v) => p.join(root, v.name);
   bool installed(VoicePack v) => File(p.join(dir(v), 'ok')).existsSync();
+
+  /// Các bộ nên đưa ra cho người dùng; bộ cũ chỉ hiện khi còn trên máy.
+  Iterable<VoicePack> get offered => VoicePack.values.where((v) => v != VoicePack.supertonic || installed(v) || _progress.containsKey(v));
   bool get any => VoicePack.values.any(installed);
 
   /// null: không tải; từ 0 tới 1: đang tải; 1: đang giải nén.

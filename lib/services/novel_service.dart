@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:isolate';
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 
 import '../data/db.dart';
@@ -8,49 +13,139 @@ import 'page_fetcher.dart';
 class DownloadState {
   bool running = true;
   bool stopRequested = false;
+
+  /// Số chương đã tải thêm trong lượt này.
   int done = 0;
-  int total = 0;
   String? error;
+
+  /// Đang chờ gì: trang bận, mất mạng...
+  String? note;
+
+  /// Số chương được tải cùng lúc: tăng dần khi trang chịu được, giảm khi bị chặn.
+  double lanes = 6;
+  static const maxLanes = 24.0;
+  Duration pace = Duration.zero;
+  final _stop = Completer<void>();
+
+  void stop() {
+    stopRequested = true;
+    if (!_stop.isCompleted) _stop.complete();
+  }
+
+  /// Nghỉ một lúc; bấm dừng thì thôi chờ ngay.
+  Future<void> wait(Duration d) => d == Duration.zero ? Future.value() : Future.any([Future<void>.delayed(d), _stop.future]);
 }
+
+/// Vì sao một chương chưa lấy được.
+enum _Miss { stopped, locked, unreadable, gone, blocked, offline }
 
 /// Bóc tách và tải truyện từ web, lưu vào tủ truyện.
 class NovelService extends ChangeNotifier {
   NovelService(
     this.db,
     this.fetcher, {
-    this.delay = const Duration(milliseconds: 900),
+    this.delay = Duration.zero,
+    this.backoff = const Duration(seconds: 5),
   });
 
   final LibraryDb db;
   final PageFetcher fetcher;
 
-  /// Nghỉ giữa hai chương để không làm quá tải trang nguồn.
+  /// Nghỉ giữa hai chương; chỉ dài ra khi trang nguồn báo quá tải.
   final Duration delay;
+
+  /// Lần chờ đầu tiên khi trang bận; các lần sau chờ lâu gấp đôi.
+  final Duration backoff;
   final _jobs = <int, DownloadState>{};
+  final _tasks = <int, Future<void>>{};
+
+  /// Báo giao diện vẽ lại. Tải nhanh thì gộp lại, mỗi giây chỉ báo vài lần.
+  void ping() => _pinging ??= Timer(const Duration(milliseconds: 250), () {
+    _pinging = null;
+    notifyListeners();
+  });
+  Timer? _pinging;
+
+  @override
+  void dispose() {
+    _pinging?.cancel();
+    super.dispose();
+  }
 
   DownloadState? state(int bookId) => _jobs[bookId];
+  bool running(int bookId) => _jobs[bookId]?.running ?? false;
+  Iterable<int> get active => _jobs.entries.where((e) => e.value.running).map((e) => e.key);
 
-  /// Bóc tách mục lục; tự đi qua các trang mục lục còn lại.
+  /// Bóc tách mục lục; tự đi qua mọi trang mục lục còn lại.
   Future<NovelInfo> analyze(
     String url, {
     String? html,
     void Function(int page, int total)? onProgress,
   }) async {
-    bool hasToc(String h) => Extractor.novel(h, url).chapters.isNotEmpty;
-    final first = Extractor.novel(
-      html ?? await fetcher.html(url, usable: hasToc),
-      url,
-    );
-    if (first.chapters.isEmpty || first.morePages.isEmpty) return first;
-    final lists = [first.chapters];
-    final total = first.morePages.length + 1;
-    for (var i = 0; i < first.morePages.length; i++) {
-      onProgress?.call(i + 2, total);
-      await Future<void>.delayed(delay * 0.4);
-      final u = first.morePages[i];
-      lists.add(Extractor.novel(await fetcher.html(u), u).chapters);
+    final first = html != null ? Extractor.novel(html, url) : await _novel(url);
+    var toc = first;
+    if (first.fullToc != null) {
+      try {
+        final n = await _novel(first.fullToc!);
+        if (n.chapters.length > first.chapters.length) toc = n;
+      } on FetchException {
+        // Không mở được mục lục đầy đủ thì dùng phần đang có.
+      }
+    }
+    if (toc.chapters.isEmpty) return first;
+    final lists = [first.chapters, if (toc != first) toc.chapters];
+    final queue = [...toc.morePages];
+    final seen = {Extractor.urlKey(url), Extractor.urlKey(toc.sourceUrl), ...queue.map(Extractor.urlKey)};
+    var top = queue.fold(1, (m, u) => max(m, Extractor.pageNumber(u) ?? 1));
+    var empty = 0;
+    for (var i = 0; i < queue.length && i < 3000 && empty < 3;) {
+      onProgress?.call(i + 2, queue.length + 1);
+      final group = queue.sublist(i, min(i + 6, queue.length));
+      i += group.length;
+      final pages = await Future.wait([
+        for (final u in group)
+          () async {
+            try {
+              return await _novel(u);
+            } on FetchException {
+              return null; // phần thiếu sẽ được lần theo nút "chương sau" khi tải
+            }
+          }(),
+      ]);
+      for (final n in pages) {
+        empty = n == null || n.chapters.isEmpty ? empty + 1 : 0;
+        if (n == null) continue;
+        lists.add(n.chapters);
+        // Thanh phân trang kiểu "1 2 3 …" chỉ lộ thêm trang khi đi tới cuối.
+        for (final u in n.morePages) {
+          final no = Extractor.pageNumber(u);
+          if (no != null && no <= top || !seen.add(Extractor.urlKey(u))) continue;
+          queue.add(u);
+        }
+      }
+      top = queue.fold(top, (m, u) => max(m, Extractor.pageNumber(u) ?? 1));
     }
     return first.copyWith(chapters: Extractor.mergeChapters(lists));
+  }
+
+  // Bóc tách chạy ngoài luồng giao diện để cuộn không bị giật khi tải nhanh.
+  static Future<NovelInfo> _parseNovel(String html, String url) => Isolate.run(() => Extractor.novel(html, url));
+  static Future<ChapterContent> _parseChapter(String html, String url, String? selector, [int? minScore]) =>
+      Isolate.run(() => minScore == null ? Extractor.chapter(html, url, selector: selector) : Extractor.chapter(html, url, selector: selector, minScore: minScore));
+
+  /// Tải một trang mục lục, kiên nhẫn vài lần khi trang bận.
+  Future<NovelInfo> _novel(String url) async {
+    for (var i = 0; ; i++) {
+      try {
+        final read = <String, NovelInfo>{};
+        final html = await fetcher.html(url, usable: (h) async => (read[h] = await _parseNovel(h, url)).chapters.isNotEmpty);
+        return read[html]!;
+      } on FetchException catch (e) {
+        if (i >= 3 || e.kind == FetchFailure.gone || e.kind == FetchFailure.other) rethrow;
+        final w = backoff * (1 << i);
+        await Future<void>.delayed(e.retryAfter != null && e.retryAfter! > w ? e.retryAfter! : w);
+      }
+    }
   }
 
   Future<int> addNovel(NovelInfo n) async {
@@ -78,15 +173,30 @@ class NovelService extends ChangeNotifier {
   }
 
   void stop(int bookId) {
-    _jobs[bookId]?.stopRequested = true;
+    _jobs[bookId]?.stop();
     notifyListeners();
   }
 
+  /// Xoá truyện; đang tải thì dừng trước.
+  Future<void> remove(int bookId) async {
+    stop(bookId);
+    await _tasks[bookId];
+    await db.deleteBook(bookId);
+    _jobs.remove(bookId);
+    notifyListeners();
+  }
+
+  /// Tải tiếp các truyện còn dở khi mở lại app.
+  Future<void> resume() async {
+    for (final b in await db.books()) {
+      if (b.downloading && !running(b.id)) unawaited(download(b.id));
+    }
+  }
+
   Future<ChapterContent> readChapter(String url, [String? selector]) async {
-    ChapterContent read(String h) =>
-        Extractor.chapter(h, url, selector: selector);
-    final html = await fetcher.html(url, usable: (h) => read(h).isUsable);
-    return joinParts(read(html), selector);
+    final read = <String, ChapterContent>{};
+    final html = await fetcher.html(url, usable: (h) async => (read[h] = await _parseChapter(h, url, selector)).isUsable);
+    return joinParts(read[html]!, selector);
   }
 
   /// Ghép các trang của một chương bị trang nguồn cắt nhỏ.
@@ -97,10 +207,9 @@ class NovelService extends ChangeNotifier {
     var part = first.nextPart;
     final seen = <String>{};
     while (part != null && seen.add(part) && seen.length < 12) {
-      await Future<void>.delayed(delay * 0.4);
       final at = part;
       // Trang cuối của chương có khi chỉ còn vài dòng.
-      final c = Extractor.chapter(await fetcher.html(at), at, selector: selector, minScore: 1);
+      final c = await _parseChapter(await fetcher.html(at), at, selector, 1);
       if (c.text.isNotEmpty) text.add(c.text);
       part = c.nextPart;
       next = c.nextUrl;
@@ -109,57 +218,33 @@ class NovelService extends ChangeNotifier {
   }
 
   /// Chạy một tác vụ tải cho truyện, đảm bảo mỗi truyện chỉ có một tác vụ.
-  Future<void> _run(
-    int bookId,
-    Future<void> Function(DownloadState s) body,
-  ) async {
-    if (_jobs[bookId]?.running ?? false) return;
-    final s = _jobs[bookId] = DownloadState();
+  Future<void> _run(int bookId, Future<void> Function(DownloadState s) body) {
+    if (running(bookId)) return _tasks[bookId]!;
+    final s = _jobs[bookId] = DownloadState()..pace = delay;
     notifyListeners();
-    try {
-      await body(s);
-    } catch (e) {
-      s.error = '$e';
-    } finally {
-      s.running = false;
-      notifyListeners();
-    }
+    return _tasks[bookId] = () async {
+      try {
+        await body(s);
+      } catch (e) {
+        s.error = '$e';
+      } finally {
+        if (s.stopRequested) await db.setJob(bookId, running: false);
+        s.running = false;
+        s.note = null;
+        notifyListeners();
+      }
+    }();
   }
 
-  /// Tải các chương còn thiếu. Gọi lại để tải tiếp sau khi dừng hoặc lỗi.
-  Future<void> download(int bookId, {String? selector}) =>
-      _run(bookId, (s) async {
-        final rows = (await db.chapters(
-          bookId,
-          missing: true,
-        )).where((c) => c.url != null).toList();
-        s.total = rows.length;
-        var bad = 0;
-        for (final c in rows) {
-          if (s.stopRequested) return;
-          String? problem;
-          try {
-            final r = await readChapter(c.url!, selector);
-            if (r.isUsable) {
-              await db.saveContent(c.id, r.text);
-              s.done++;
-              bad = 0;
-            } else {
-              problem = r.looksLocked
-                  ? 'Chương bị khoá hoặc cần đăng nhập trên trang nguồn'
-                  : 'Không nhận ra nội dung chương';
-            }
-          } on FetchException catch (e) {
-            problem = e.message;
-          }
-          if (problem != null) {
-            s.error = '${c.title}: $problem';
-            if (++bad >= 3) return; // lỗi liên tiếp thì dừng, không gọi dồn dập
-          }
-          notifyListeners();
-          await Future<void>.delayed(delay);
-        }
-      });
+  /// Tải tới khi hết truyện: các chương còn thiếu, chương trang không liệt kê ở
+  /// giữa, rồi các chương sau chương cuối. Gọi lại để tải tiếp sau khi dừng.
+  Future<void> download(int bookId, {String? selector}) => _run(bookId, (s) async {
+    await db.setJob(bookId, running: true, selector: selector);
+    final b = await db.book(bookId);
+    if (b == null) return;
+    final done = await _Crawl(this, s, b, selector ?? b.selector).all();
+    if (done) await db.setJob(bookId, running: false);
+  });
 
   /// Truyện không có mục lục: bắt đầu từ một chương và lần theo "chương sau".
   Future<int> addFromChapter(
@@ -168,7 +253,7 @@ class NovelService extends ChangeNotifier {
     String title,
   ) async {
     final id = await db.upsertWebNovel(NovelInfo(title: title, sourceUrl: url));
-    await db.appendChapter(id, first.title, url, first.text);
+    await db.insertChapter(id, first.title, url, first.text, nextUrl: first.nextUrl);
     try {
       await _saveCover(id, Extractor.novel(await fetcher.html(url), url));
     } on FetchException {
@@ -178,41 +263,314 @@ class NovelService extends ChangeNotifier {
     return id;
   }
 
-  Future<void> followNext(int bookId, {int limit = 2000, String? selector}) =>
-      _run(bookId, (s) async {
-        final last = (await db.chapters(bookId)).lastOrNull?.url;
-        if (last == null) return;
-        var url = (await readChapter(last, selector)).nextUrl;
-        while (url != null && !s.stopRequested && s.done < limit) {
-          await Future<void>.delayed(delay);
-          final r = await readChapter(url, selector);
-          if (!r.isUsable) {
-            s.error = r.looksLocked
-                ? '${r.title}: chương bị khoá hoặc cần đăng nhập'
-                : '${r.title}: không nhận ra nội dung chương';
-            return;
-          }
-          if (!await db.appendChapter(bookId, r.title, url, r.text)) return;
-          s.done++;
-          notifyListeners();
-          url = r.nextUrl;
-        }
-      });
-
-  /// Kiểm tra chương mới rồi tải các chương còn thiếu.
-  Future<void> refresh(Book b) async {
+  /// Kiểm tra chương mới rồi tải tiếp từ chương cuối đang có.
+  /// Trả về số chương mới thêm vào truyện.
+  Future<int> refresh(Book b) async {
     final src = b.sourceUrl;
-    if (src == null) return;
+    if (src == null) return 0;
+    if (running(b.id)) {
+      await _tasks[b.id];
+      return 0;
+    }
+    await db.setJob(b.id, untilEnd: true);
     final rows = await db.chapters(b.id);
-    if (rows.isNotEmpty && rows.first.url == src) return followNext(b.id);
-    final n = await analyze(src);
-    if (b.coverPath == null) await _saveCover(b.id, n);
-    // Chỉ lấy chương sau chương mới nhất đang có, để không chèn lẫn các chương
-    // đầu mà người dùng đã chọn bỏ qua khi tải.
-    final known = {for (final r in rows) r.url};
-    final last = n.chapters.lastIndexWhere((c) => known.contains(c.url));
-    await db.upsertWebNovel(n.copyWith(chapters: n.chapters.sublist(last + 1)));
+    final known = {for (final r in rows) if (r.url != null) Extractor.urlKey(r.url!)};
+    if (rows.isEmpty || Extractor.urlKey(rows.first.url ?? '') != Extractor.urlKey(src)) {
+      final n = await analyze(src);
+      if (b.coverPath == null) await _saveCover(b.id, n);
+      // Chỉ lấy chương sau chương mới nhất đang có, để không chèn lẫn các chương
+      // đầu mà người dùng đã chọn bỏ qua khi tải.
+      final last = n.chapters.lastIndexWhere((c) => known.contains(Extractor.urlKey(c.url)));
+      // Không nhận ra chương nào là trang đã đổi địa chỉ: chỉ lần theo nút chương sau.
+      if (last >= 0 || rows.isEmpty) await db.upsertWebNovel(n.copyWith(chapters: n.chapters.sublist(last + 1)));
+    }
     notifyListeners();
     await download(b.id);
+    return ((await db.book(b.id))?.total ?? b.total) - b.total;
+  }
+}
+
+/// Một lượt tải của một truyện.
+class _Crawl {
+  _Crawl(this.svc, this.s, this.book, this.selector);
+  final NovelService svc;
+  final DownloadState s;
+  final Book book;
+  final String? selector;
+  LibraryDb get db => svc.db;
+
+  /// Chương vừa mở trong lượt này: đã biết chắc có chương kế hay không.
+  final _fresh = <int>{};
+  int _locked = 0, _odd = 0, _gone = 0;
+
+  static const _maxWait = Duration(minutes: 5);
+  void _say(String? note) {
+    s.note = note;
+    svc.ping();
+  }
+
+  /// true: xong hẳn hoặc không thể đi tiếp; false: nên tự tải tiếp lần sau.
+  Future<bool> all() async {
+    for (var round = 0; round < 3; round++) {
+      final before = s.done;
+      final end = await _listed() ?? await _gaps() ?? await _tail();
+      if (end != null) return end;
+      final left = (await db.chapters(book.id, missing: true)).where((c) => c.url != null).toList();
+      if (left.isEmpty) {
+        s.error = null;
+        return true;
+      }
+      s.error = 'Còn ${left.length} chương trang nguồn không mở được, đầu tiên là ${left.first.title}. Bấm Tải tiếp để thử lại.';
+      if (round > 0 && s.done == before) break;
+      await s.wait(svc.backoff * 2);
+    }
+    return true;
+  }
+
+  /// Các chương đã biết địa chỉ nhưng chưa có nội dung: tải nhiều chương cùng lúc.
+  Future<bool?> _listed() async {
+    final todo = Queue.of((await db.chapters(book.id, missing: true)).where((c) => c.url != null));
+    final open = <Future<void>>{};
+    _end = null;
+    _ended = false;
+    Future<void> one(ChapterRow c) async {
+      final (r, miss) = await _fetch(c.url!);
+      if (r != null && miss == null) {
+        await db.saveContent(c.id, r.text, r.nextUrl);
+        _got(c.id);
+      } else if (!_ended) {
+        final end = await _missed(miss!, c.title);
+        if (end != null && !_ended) {
+          _ended = true;
+          _end = end;
+        }
+      }
+      await s.wait(s.pace);
+    }
+
+    while (!_ended && (todo.isNotEmpty || open.isNotEmpty)) {
+      while (todo.isNotEmpty && open.length < s.lanes.floor()) {
+        late final Future<void> f;
+        f = one(todo.removeFirst()).whenComplete(() => open.remove(f));
+        open.add(f);
+      }
+      await Future.any(open);
+    }
+    await Future.wait(open.toList());
+    return _end;
+  }
+
+  /// Kết quả của lượt tải song song khi có chương buộc phải dừng cả lượt.
+  bool _ended = false;
+  bool? _end;
+
+  /// Mục lục nhảy số (100 rồi tới 990): lần theo nút "chương sau" để lấp chỗ thiếu.
+  Future<bool?> _gaps() async {
+    final rows = await db.chapters(book.id);
+    for (var i = 0; i + 1 < rows.length; i++) {
+      final a = rows[i], b = rows[i + 1];
+      if (a.url == null || b.url == null || !a.hasContent) continue;
+      final na = Extractor.chapterNumber(a.title, a.url!), nb = Extractor.chapterNumber(b.title, b.url!);
+      if (na == null || nb == null || nb <= na + 1) continue;
+      final end = await _follow(a.id, before: nb);
+      if (end != null) return end;
+    }
+    return null;
+  }
+
+  /// Các chương sau chương cuối cùng trong mục lục.
+  Future<bool?> _tail() async {
+    if (!((await db.book(book.id))?.untilEnd ?? false)) return null;
+    final last = (await db.chapters(book.id)).lastOrNull;
+    if (last == null || last.url == null || !last.hasContent) return null;
+    return _follow(last.id);
+  }
+
+  Future<bool?> _follow(int chapterId, {double? before}) async {
+    final rows = await db.chapters(book.id);
+    final known = {for (final r in rows) if (r.url != null) Extractor.urlKey(r.url!)};
+    var at = rows.firstWhere((r) => r.id == chapterId);
+    // Địa chỉ đánh số đều thì mở trước vài chương; nút "chương sau" vẫn là thứ quyết định.
+    final ahead = <String, Future<ChapterContent?>>{};
+    var streak = 0;
+    while (!s.stopRequested) {
+      var next = at.nextUrl;
+      if (next == null && !_fresh.contains(at.id)) {
+        // Lúc tải trước đây chưa có chương kế: mở lại để xem bây giờ có chưa.
+        final (r, miss) = await _fetch(at.url!);
+        if (r == null || miss != null) return miss == _Miss.gone || miss == _Miss.unreadable ? null : _missed(miss!, at.title);
+        _fresh.add(at.id);
+        next = r.nextUrl;
+        if (next != null) await db.saveContent(at.id, r.text, next);
+        await s.wait(s.pace);
+      }
+      final number = Extractor.chapterNumber(at.title, at.url!);
+      ChapterContent? got;
+      if (next == null) {
+        next = Extractor.guessNext(at.url!);
+        if (next == null || known.contains(Extractor.urlKey(next))) return null;
+        got = await _guess(next, number);
+        if (got == null) return null;
+      } else {
+        if (known.contains(Extractor.urlKey(next))) return null;
+        final early = await ahead.remove(next);
+        final (r, miss) = early != null ? (early, null) : await _fetch(next);
+        if (miss == _Miss.gone) return null;
+        if (r == null || miss != null) return await _missed(miss!, r?.title ?? 'Chương sau ${at.title}', hard: true);
+        got = r;
+      }
+      final n = Extractor.chapterNumber(got.title, next);
+      if (before != null && n != null && (n >= before || (number != null && n <= number))) return null;
+      final row = await db.insertChapter(book.id, got.title, next, got.text, after: at.idx, nextUrl: got.nextUrl);
+      if (row == null) return null;
+      known.add(Extractor.urlKey(next));
+      streak = Extractor.guessNext(at.url!) == next ? streak + 1 : 0;
+      if (streak >= 2) {
+        String? u = next;
+        for (var i = 0; i < min(s.lanes.floor(), 8); i++) {
+          u = Extractor.guessNext(u!);
+          if (u == null || known.contains(Extractor.urlKey(u))) break;
+          ahead[u] ??= _peek(u);
+        }
+      }
+      at = row;
+      _got(row.id);
+      await s.wait(s.pace);
+    }
+    return true;
+  }
+
+  Future<ChapterContent?> _peek(String url) async {
+    try {
+      final r = await svc.readChapter(url, selector);
+      return r.isUsable ? r : null;
+    } catch (_) {
+      return null; // chưa chắc có chương này; tới lượt sẽ mở lại đàng hoàng
+    }
+  }
+
+  /// Trang không có nút chương sau: thử địa chỉ có số kế tiếp, chỉ nhận khi
+  /// trang mở ra đúng là chương đó.
+  Future<ChapterContent?> _guess(String url, double? number) async {
+    if (number == null) return null;
+    try {
+      final r = await svc.readChapter(url, selector);
+      return r.isUsable && Extractor.chapterNumber(r.title, '') == number + 1 ? r : null;
+    } on FetchException {
+      return null;
+    }
+  }
+
+  void _got(int id) {
+    _fresh.add(id);
+    _locked = _odd = _gone = 0;
+    s
+      ..done += 1
+      ..error = null
+      ..note = null;
+    _fails = 0;
+    // Trang chịu được thì tăng số chương tải cùng lúc và rút ngắn quãng nghỉ.
+    s.lanes = min(s.lanes + (_slowed ? .1 : .5), DownloadState.maxLanes);
+    final p = s.pace * .8;
+    s.pace = p > svc.delay && p > const Duration(milliseconds: 80) ? p : svc.delay;
+    svc.ping();
+  }
+
+  /// Số lần liên tiếp trang bận hoặc mất mạng, tính chung cho mọi chương đang tải.
+  int _fails = 0, _flying = 0;
+  bool _slowed = false;
+  DateTime _eased = DateTime(0);
+  Future<void>? _hold;
+
+  /// Mở một chương; trang bận hay mất mạng thì chờ rồi thử lại chứ không bỏ qua.
+  Future<(ChapterContent?, _Miss?)> _fetch(String url) async {
+    var odd = 0, mine = 0;
+    final from = s.done;
+    while (!s.stopRequested && !_ended) {
+      final hold = _hold;
+      if (hold != null) {
+        await hold;
+        continue;
+      }
+      if (_flying >= s.lanes.floor()) {
+        await s.wait(const Duration(milliseconds: 20)); // vừa giảm số chương tải cùng lúc
+        continue;
+      }
+      final began = DateTime.now();
+      _flying++;
+      try {
+        final ChapterContent r;
+        try {
+          r = await svc.readChapter(url, selector);
+        } finally {
+          _flying--;
+        }
+        if (r.isUsable) return (r, null);
+        // Trang chặn tạm thời hay giả dạng trang trống: xem lại một lần nữa.
+        if (odd++ > 0) return (r, r.looksLocked ? _Miss.locked : _Miss.unreadable);
+        await s.wait(svc.backoff);
+      } on FetchException catch (e) {
+        if (e.kind == FetchFailure.gone) return (null, _Miss.gone);
+        if (e.kind == FetchFailure.other) {
+          if (odd++ > 0) return (null, _Miss.unreadable);
+          await s.wait(svc.backoff);
+          continue;
+        }
+        final offline = e.kind == FetchFailure.network;
+        // Các chương khác vẫn tải được mà riêng chương này hỏng mãi thì để lại vòng sau.
+        if (++mine >= 6 && s.done > from) return (null, _Miss.unreadable);
+        // Nhiều chương cùng báo bận một lúc thì chỉ tính là một lần.
+        if (began.isBefore(_eased)) continue;
+        _eased = DateTime.now();
+        if (++_fails > (offline ? 60 : 12)) return (null, offline ? _Miss.offline : _Miss.blocked);
+        var w = svc.backoff * (1 << min(_fails - 1, 8));
+        final cap = offline ? const Duration(minutes: 1) : _maxWait;
+        if (w > cap) w = cap;
+        if (e.retryAfter != null && e.retryAfter! > w) w = e.retryAfter!;
+        if (!offline) {
+          _slowed = true;
+          if (s.lanes < 2) {
+            final p = s.pace * 1.6 + const Duration(milliseconds: 300) * (svc.backoff == Duration.zero ? 0 : 1);
+            s.pace = p < const Duration(seconds: 8) ? p : const Duration(seconds: 8);
+          }
+          s.lanes = max(1, s.lanes / 2);
+        }
+        final sec = w.inSeconds;
+        _say(offline ? 'Mất kết nối, đang chờ mạng để tải tiếp.' : 'Trang nguồn đang bận, tự tải tiếp sau ${sec < 60 ? '$sec giây' : '${(sec / 60).round()} phút'}.');
+        await (_hold = s.wait(w));
+        _hold = null;
+      }
+    }
+    return (null, _Miss.stopped);
+  }
+
+  /// Ghi nhận chương lấy không được. null: đi tiếp chương khác.
+  Future<bool?> _missed(_Miss m, String title, {bool hard = false}) async {
+    switch (m) {
+      case _Miss.stopped:
+        return true;
+      case _Miss.offline:
+        s.error = 'Mất mạng quá lâu. App sẽ tự tải tiếp khi bạn mở lại.';
+        return false;
+      case _Miss.blocked:
+        s.error = 'Trang nguồn đang chặn vì tải nhiều. App sẽ tự tải tiếp khi bạn mở lại sau ít phút.';
+        return false;
+      case _Miss.locked:
+        s.lanes = 1; // có thể tới đoạn trả phí: dò từng chương
+        s.error = '$title: chương bị khoá hoặc cần đăng nhập trên trang nguồn.';
+        svc.ping();
+        return hard || ++_locked >= 3 ? true : null;
+      case _Miss.gone:
+        return ++_gone >= 20 ? true : null;
+      case _Miss.unreadable:
+        s.error = '$title: không nhận ra nội dung chương.';
+        if (hard) return true;
+        if (++_odd >= 8) return false;
+        if (_odd > 1) {
+          _say('Trang trả về nội dung lạ, đang chờ rồi thử tiếp.');
+          await s.wait(svc.backoff * (1 << min(_odd, 6)));
+        }
+        return null;
+    }
   }
 }

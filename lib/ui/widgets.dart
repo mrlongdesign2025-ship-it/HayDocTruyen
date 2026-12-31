@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_scope.dart';
 import '../models.dart';
 import '../screens/player_screen.dart';
 import '../services/narration.dart';
 import 'art.dart';
+import 'book_menu.dart';
 import 'theme.dart';
 
 void showMessage(BuildContext c, String text) => ScaffoldMessenger.of(c)
@@ -159,9 +161,15 @@ class BookCard extends StatelessWidget {
       button: true,
       label: '$title, ${book.total} chương',
       onTap: onTap,
+      onLongPress: () => showBookMenu(context, book),
+      onLongPressHint: 'cập nhật hoặc xoá',
       excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: () {
+          HapticFeedback.mediumImpact();
+          showBookMenu(context, book);
+        },
         behavior: HitTestBehavior.opaque,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

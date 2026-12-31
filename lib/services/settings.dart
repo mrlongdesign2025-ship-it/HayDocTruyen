@@ -78,6 +78,8 @@ class Settings extends ChangeNotifier {
 
   /// Tên trong FemaleVoice, tên giọng của máy, hoặc rỗng là giọng mặc định.
   String voice = '';
+  /// Lấy hơi và đổi giọng theo lời văn khi đọc bằng giọng đã tải.
+  bool feeling = true;
   bool autoTranslateWeb = true;
   AiModel aiModel = AiModel.opus;
   final sources = <StorySource, String>{};
@@ -99,6 +101,7 @@ class Settings extends ChangeNotifier {
     goalMinutes = n('goal', 20, 5, 180).round();
     speechRate = n('rate', 1, 0.5, 2);
     autoTranslateWeb = m['autoWeb'] != 'false';
+    feeling = m['feeling'] != 'false';
     aiModel = AiModel.values.asNameMap()[m['ai']] ?? aiModel;
     for (final x in StorySource.values) {
       final u = m['src_${x.name}'] ?? '';
@@ -116,7 +119,7 @@ class Settings extends ChangeNotifier {
     notifyListeners();
     final v = {
       'size': '$fontSize', 'height': '$lineHeight', 'dim': '$dim', 'justify': '$justify', 'font': font.name, 'voice': voice, //
-      'paper': paper.name, 'goal': '$goalMinutes', 'rate': '$speechRate', 'autoWeb': '$autoTranslateWeb', 'ai': aiModel.name,
+      'paper': paper.name, 'goal': '$goalMinutes', 'rate': '$speechRate', 'autoWeb': '$autoTranslateWeb', 'ai': aiModel.name, 'feeling': '$feeling',
     };
     v.forEach(_db.saveSetting);
   }

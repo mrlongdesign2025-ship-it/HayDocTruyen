@@ -36,3 +36,8 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------
+Từ điển VietPhrase (tải thêm trong app, hoặc đóng kèm bản cài riêng)
+Nguồn: https://github.com/duongden/script-vietphrase-translator, GPL-3.0-only (Vietphrase.txt, Names.txt).
+Bản đóng kèm có gộp thêm dữ liệu cộng đồng từ https://key.vietphrase.info.

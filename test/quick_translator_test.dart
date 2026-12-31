@@ -27,9 +27,22 @@ void main() {
   check('三年前，就是这个人杀死了他的师父。', 'Ba năm trước, chính là người này giết chết sư phụ của hắn.');
   check('窗外的风越来越大。', 'Gió ngoài cửa sổ càng ngày càng lớn.');
   check('你是第一个走进这里的人。', 'Ngươi là người đi vào nơi này đầu tiên.');
-  check('天还没有亮，他就上了山。', 'Trời vẫn chưa sáng, hắn liền lên núi.');
+  check('天还没有亮，他就上了山。', 'Trời vẫn chưa sáng, hắn lên núi.');
   check('他背着竹篓上了山。', 'Hắn đeo gùi tre lên núi.');
   check('Xin chào', 'Xin chào');
+
+  test('tiếng lóng dịch theo ý, không dịch từng chữ', () {
+    expect(q.translate('吃瓜群众'), 'Quần chúng hóng chuyện');
+    expect(q.translate('这波操作太秀了，简直是降维打击。'), 'Pha xử lý này quá đỉnh rồi, thực sự là đòn nghiền ép đẳng cấp.');
+    expect(q.translate('水军'), isNot(contains('seeding')));
+  });
+
+  test('số lớn đọc gọn', () {
+    expect(q.translate('三千万'), '30 triệu');
+    expect(q.translate('十五万'), '150 ngàn');
+    expect(q.translate('一百二十万'), '1,2 triệu');
+    expect(q.translate('一千零二十三'), '1023');
+  });
 
   test('không còn sót chữ Hán', () {
     final r = q.translate('天空中忽然出现了一道巨大的黑色身影，恐怖的气息瞬间笼罩了整座城市。\n那只妖兽被他一剑杀死了。');

@@ -5,12 +5,20 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 
+import 'phrase_book.dart';
+
 /// Dịch nhanh Trung → Việt, chạy hoàn toàn trên máy: ghép cụm dài nhất theo từ
 /// điển, đọc Hán Việt cho tên riêng, sắp lại vài cấu trúc câu cho thuận tiếng Việt.
 class QuickTranslator {
-  QuickTranslator._(this._words, this._cost, this._pos, this._hv, this._simp);
+  QuickTranslator._(this._words, this._own, this._cost, this._pos, this._hv, this._simp);
 
   final Map<String, String> _words;
+
+  /// Từ đã soát tay: luôn dùng nghĩa trong app.
+  final Set<String> _own;
+
+  /// Kho cụm từ tải thêm; không có thì chỉ dùng từ điển trong app.
+  PhraseBook? book;
 
   /// Độ hiếm (-10·ln tần suất) và từ loại, dùng để tách từ và sắp trật tự câu.
   final Map<String, int> _cost;
@@ -27,6 +35,7 @@ class QuickTranslator {
 
   factory QuickTranslator.fromGzip(List<int> bytes) {
     final words = <String, String>{};
+    final own = <String>{};
     final cost = <String, int>{};
     final pos = <String, String>{};
     final hv = <String, String>{};
@@ -49,9 +58,10 @@ class QuickTranslator {
         words[p[0]] = p[1];
         cost[p[0]] = int.parse(p[2]);
         pos[p[0]] = p[3];
+        if (p.length > 4) own.add(p[0]);
       }
     }
-    return QuickTranslator._(words, cost, pos, hv, simp);
+    return QuickTranslator._(words, own, cost, pos, hv, simp);
   }
 
   static const _maxWord = 8;
@@ -70,6 +80,8 @@ class QuickTranslator {
     }
     return han > 0 && han * 2 > letters;
   }
+
+  Map<String, String> get simplified => _simp;
 
   String simplify(String s) {
     final b = StringBuffer();
@@ -98,7 +110,8 @@ class QuickTranslator {
       '唐罗薛雷贺倪汤殷毕郝安常乐于傅齐康伍余元顾孟黄穆萧尹姚邵汪毛狄米贝明戴谈宋庞熊纪舒屈项祝董梁杜阮蓝闵季贾路娄'
       '江童颜郭梅盛林钟徐邱骆高夏蔡田樊胡凌霍万柯卢莫房裘丁宣邓洪包诸左石崔吉龚程邢裴陆荣翁段侯宁甄封储靳焦巴牧隗'
       '车侯全班仰秋仲伊宫仇栾祖武符刘景詹龙叶幸司黎印白怀蒲从索赖卓蔺屠蒙池乔胥闻莘党谭贡逄姬申扶堵冉郦桑桂牛寿边扈燕'
-      '尚农温别庄晏柴瞿阎连习容向古易慎戈廖庾步都耿满弘匡国文寇广禄阙东欧利蔚越夔隆师巩聂晁勾敖融冷辛阚简饶空曾关相查荆红游楚帝夜墨君风花';
+      '尚农温别庄晏柴瞿阎连习容向古易慎戈廖庾步都耿满弘匡国文寇广禄阙东欧利蔚越夔隆师巩聂晁勾敖融冷辛阚简饶空曾关相查荆红游楚帝夜墨君风花'
+      '费皮岑滕罗凤计伏成解应宗经干缪虞支昝管单洪裘羿於惠曲富乌井邴牟隗山谷弓仉督归海微生岳帅缑亢况后有琴言福宋宰洛顾凉霄凌裴詹戚佟覃甘班臧练卜战原燕鹿元步雁阳喻时';
   static const _doubleSurnames = {
     '欧阳', '司马', '上官', '诸葛', '东方', '皇甫', '尉迟', '公孙', '慕容', '令狐', //
     '宇文', '长孙', '司徒', '司空', '南宫', '独孤', '夏侯', '轩辕', '百里', '端木', '西门',
@@ -164,7 +177,7 @@ class QuickTranslator {
     '个': '', '场': 'trận', '次': 'lần', '天': 'ngày', '年': 'năm', '步': 'bước', '口': 'ngụm', '杯': 'chén', '碗': 'bát', '封': 'phong', '位': 'vị', '名': 'tên', '把': 'thanh', '条': 'con', '只': 'con', '群': 'đám', '道': 'đạo', //
     '种': 'loại', '座': 'tòa', '股': 'cỗ', '片': 'mảnh', '声': 'tiếng', '句': 'câu', '块': 'khối', '本': 'quyển',
     '张': 'tấm', '件': 'kiện', '颗': 'viên', '枚': 'viên', '柄': 'thanh', '头': 'đầu', '匹': 'con', '滴': 'giọt',
-    '层': 'tầng', '间': 'gian', '家': 'nhà', '双': 'đôi', '对': 'đôi', '阵': 'trận', '团': 'đoàn', '根': 'cây', '株': 'gốc',
+    '两': 'lượng', '层': 'tầng', '间': 'gian', '家': 'nhà', '双': 'đôi', '对': 'đôi', '阵': 'trận', '团': 'đoàn', '根': 'cây', '株': 'gốc',
   };
   static const _pronouns = {'我', '你', '他', '她', '它', '我们', '你们', '他们', '她们', '自己', '您', '众人', '大家'};
   static const _adverbs = {'很', '非常', '极', '极其', '极为', '十分', '最', '更', '更加', '太', '无比', '如此'};
@@ -209,7 +222,15 @@ class QuickTranslator {
     if (lone.containsKey(zh)) return lone[zh]!;
     final n = parseNumber(zh);
     if (n == null) return zh;
-    return n <= 10 ? _vnDigit[n] : '$n';
+    if (n <= 10) return _vnDigit[n];
+    // 三千万 → 30 triệu, 十五万 → 150 ngàn.
+    for (final (u, name) in const [(1000000000, 'tỷ'), (1000000, 'triệu'), (1000, 'ngàn')]) {
+      if (n < u) continue;
+      if (n % u == 0) return n ~/ u <= 10 ? '${_vnDigit[n ~/ u]} $name' : '${n ~/ u} $name';
+      if (n >= 1000000 && n % (u ~/ 10) == 0) return '${n ~/ u},${n % u ~/ (u ~/ 10)} $name';
+      break;
+    }
+    return '$n';
   }
 
   String translate(String text, {Map<String, String> names = const {}}) {
@@ -280,6 +301,8 @@ class QuickTranslator {
       while (d < n && (_digits.containsKey(s[d]) || _units.containsKey(s[d]))) {
         d++;
       }
+      // 一万两: 两 sau hàng chục trở lên là lượng bạc, không phải số hai.
+      if (d - i > 1 && s[d - 1] == '两') d--;
       if (d > i) step(d - i, 60, 'm');
       if (s[i] == '第' && i + 1 < n) {
         d = i + 1;
@@ -293,6 +316,12 @@ class QuickTranslator {
         if (names.containsKey(w)) step(k, 0, 'N');
         final c = _cost[w];
         if (c != null) step(k, c, '');
+        final at = book?.find(s, i, i + k) ?? 0;
+        if (at != 0) {
+          // Cụm càng dài càng đáng tin; tên riêng ngắn dễ trùng nên phải trả giá theo độ dài.
+          final p = book!.isName(at) ? 60 + 30 * k : 100 + 10 * k;
+          if (c == null || p < c) step(k, p, book!.isName(at) ? 'B' : 'b');
+        }
       }
       if (names.containsKey(s[i])) step(1, 0, 'N');
     }
@@ -304,12 +333,16 @@ class QuickTranslator {
       final w = s.substring(from[e], e);
       out.add(switch (kind[e]) {
         'N' => _Tok(w, names[w]!, 'N'),
+        'B' => _Tok(w, book![w]!, 'N'),
         'm' => _Tok(w, _sayNumber(w), 'm'),
         'o' => _Tok(w, 'thứ ${_sayNumber(w.substring(1)).replaceFirst(RegExp(r'^một$'), 'nhất').replaceFirst(RegExp(r'^bốn$'), 'tư')}', 'o'),
-        _ => _Tok(w, _words[w] ?? _hv[w] ?? w, _tag(w)),
+        _ => _Tok(w, _mean(w), _tag(w)),
       });
     }
   }
+
+  String? _phrase(String w) => w.length < 2 || book == null ? null : book![w];
+  String _mean(String w) => (_own.contains(w) ? _words[w] : null) ?? _phrase(w) ?? _words[w] ?? _hv[w] ?? w;
 
   String _tag(String w) {
     if (_people.contains(w)) return 'P';
@@ -317,13 +350,27 @@ class QuickTranslator {
     if (_hereThere.contains(w) || w.length > 1 && _place.contains(w[w.length - 1]) && 'nsf'.contains(_pos[w] ?? 'x')) return 's';
     if (_adjectives.contains(w)) return 'a';
     if (_realms.contains(w)) return 'n';
-    return _pos[w] ?? 'x';
+    final p = _pos[w];
+    if (p != null || w.length < 3) return p ?? 'x';
+    if (_inClause.hasMatch(w)) return 'x';
+    // Cụm lạ: đoán theo từ đứng cuối, trừ khi mở đầu bằng động từ hay hư từ.
+    for (var i = 1; i < w.length; i++) {
+      final t = _pos[w.substring(i)];
+      if (t == null) continue;
+      final head = _pos[w.substring(0, i)] ?? 'x';
+      return t.startsWith('n') && !'vpdcru'.contains(head[0]) ? 'n' : (head[0] == 'v' ? 'v' : 'x');
+    }
+    return 'x';
   }
 
+  /// Cụm có hư từ là một mệnh đề (红着脸), không phải danh từ.
+  static final _inClause = RegExp('[着了过得地不没把被是有在就也都]');
   static const _adjectives = {
     '强大', '恐怖', '可怕', '厉害', '奇怪', '神秘', '古老', '美丽', '漂亮', '年轻', '巨大', '黑色', '白色', '红色', '金色', '青色', //
     '苍老', '温暖', '真正', '其他', '所有', '冰冷', '锋利', '普通', '大', '新', '旧', '冷', '热', '黑', '白', '红',
   };
+  /// Danh từ chỉ tính chất: 传染性的病 → bệnh có tính lây nhiễm, không phải "của".
+  static final _quality = RegExp(r'[性般样式级色型类状系头]$|^(?:原本|原来|当时|以前|之前|平时|现在|刚才)$');
   static const _hereThere = {'这里', '那里', '此地', '此处', '手中', '心中', '眼中', '脑海中', '体内', '身上', '脸上', '家里', '空中', '天空中', '村口', '门口', '路边', '身边', '眼前', '面前'};
   static const _people = {
     '人', '男人', '女人', '少年', '少女', '老人', '老者', '孩子', '青年', '父亲', '母亲', '朋友', '兄弟', '敌人', '弟子', '师父', //
@@ -366,6 +413,9 @@ class QuickTranslator {
         '进去' || '进来' when prev != null && (_verb(prev) || prev.zh == '了') => 'vào',
         '出去' || '出来' when prev != null && (_verb(prev) || prev.zh == '了') => 'ra',
         '在' when !end && t[i + 1].tag == 't' => 'vào',
+        '便是' when !end && _verb(t[i + 1]) => '',
+        '就' when afterWord && !end => '',
+        '可' when !afterWord && !end => 'nhưng',
         '了' => end && quote ? 'rồi' : '',
         '着' when afterWord => '',
         '地' when afterWord && !_noun(prev) => '',
@@ -440,6 +490,17 @@ class QuickTranslator {
       final q = t[k].tag == 'q' && k + 1 < t.length ? t[k++] : null;
       if (_noun(t[k]) || t[k].zh.length > 1 && _verb(t[k]) && (q != null || t[i].zh.length > 1)) merge(i, k + 1, [?q, t[k], _Tok('', d, 'r')], _verb(t[k]) ? 'n' : t[k].tag);
     }
+    // Còn đứng một mình: 这是 → đây là, 这个听起来 → cái này nghe.
+    for (var i = 0; i < t.length; i++) {
+      final z = t[i].zh;
+      if (!const {'这', '那', '这个', '那个'}.contains(z) || t[i].tag != 'r') continue;
+      final be = i + 1 < t.length && t[i + 1].zh.startsWith('是');
+      if (z.length > 1) {
+        t[i] = _Tok(z, z == '这个' ? 'cái này' : 'cái kia', 'r');
+      } else if (be) {
+        t[i] = _Tok(z, z == '这' ? 'đây' : 'đó', 'r');
+      }
+    }
     // A 的 B: đảo về trật tự tiếng Việt.
     for (var i = 1; i < t.length; i++) {
       if (t[i].zh != '的') continue;
@@ -470,7 +531,7 @@ class QuickTranslator {
           from = _clause(t, from);
           link = null;
         } else if (link == null && !const {'境界', '级别', '颜色', '时代', '时期'}.contains(a.zh)) {
-          link = b.zh.length > 1 ? 'của' : null;
+          link = b.zh.length > 1 && !_quality.hasMatch(a.zh) ? 'của' : null;
         }
       } else if (_verb(a) || a.tag == 'u' || a.tag == 'o' || a.tag == 'm') {
         from = _clause(t, from);
@@ -480,7 +541,7 @@ class QuickTranslator {
       }
       // 你现在的实力 → thực lực hiện tại của ngươi.
       if (a.tag == 't' && from > 0 && _pronouns.contains(t[from - 1].zh)) {
-        merge(from - 1, i + 2, [b, a, const _Tok('', 'của', 'u'), t[from - 1]], b.tag);
+        merge(from - 1, i + 2, [b, a.zh == '现在' ? const _Tok('', 'hiện tại', 't') : a, const _Tok('', 'của', 'u'), t[from - 1]], b.tag);
         i = from;
         continue;
       }

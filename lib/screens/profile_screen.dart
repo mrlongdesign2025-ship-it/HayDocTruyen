@@ -5,6 +5,7 @@ import '../app_scope.dart';
 import '../services/settings.dart';
 import '../services/stats.dart';
 import '../translate/claude_translator.dart';
+import '../ui/phrase_card.dart';
 import '../ui/theme.dart';
 import '../ui/voice_sheet.dart';
 import '../ui/widgets.dart';
@@ -112,6 +113,7 @@ class ProfileScreen extends StatelessWidget {
                 ),
               ]),
               const SectionTitle('Dịch truyện Trung'),
+              if (AppScope.of(context).phrases case final d?) ...[PhraseCard(d), const SizedBox(height: 12)],
               _card([
                 ListTile(
                   title: const Text('Khoá API cho Dịch AI', style: bold),

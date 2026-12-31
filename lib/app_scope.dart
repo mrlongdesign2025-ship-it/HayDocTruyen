@@ -5,6 +5,7 @@ import 'services/content_service.dart';
 import 'services/narration.dart';
 import 'services/novel_service.dart';
 import 'services/page_fetcher.dart';
+import 'services/phrase_store.dart';
 import 'services/settings.dart';
 import 'services/voices.dart';
 import 'translate/quick_translator.dart';
@@ -18,6 +19,7 @@ class Services {
     required this.settings,
     required Speaker speaker,
     required this.voices,
+    this.phrases,
     this.deviceVoices = _none,
     ContentService Function(NovelService)? content,
   }) : novels = NovelService(db, fetcher) {
@@ -30,6 +32,9 @@ class Services {
   final Settings settings;
   final NovelService novels;
   final VoiceStore voices;
+
+  /// Kho cụm từ lớn cho Dịch nhanh.
+  final PhraseStore? phrases;
 
   /// Giọng tiếng Việt cài sẵn trên máy.
   final Future<List<DeviceVoice>> Function() deviceVoices;
@@ -44,8 +49,9 @@ class Services {
   /// Có sau khi từ điển nạp xong; trước đó giao diện hiện chữ gốc.
   QuickTranslator? quick;
   Future<void> warmUp() async {
-    quick = await content.quick();
+    final q = quick = await content.quick();
     touch();
+    await phrases?.attach(q);
   }
 
   final _titles = <String, String>{};

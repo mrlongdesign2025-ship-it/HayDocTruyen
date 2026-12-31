@@ -47,3 +47,6 @@ app.*.map.json
 # Khoá ký
 /android/key.properties
 *.jks
+
+# Kho cụm từ gộp, chỉ đóng vào bản cài riêng
+/assets/dict/cumtu.hdtp.gz

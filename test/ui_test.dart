@@ -11,6 +11,7 @@ import 'package:truyen_reader/models.dart';
 import 'package:truyen_reader/screens/extract_screen.dart';
 import 'package:truyen_reader/services/content_service.dart';
 import 'package:truyen_reader/services/page_fetcher.dart';
+import 'package:truyen_reader/services/phrase_store.dart';
 import 'package:truyen_reader/services/settings.dart';
 import 'package:truyen_reader/services/starter.dart';
 import 'package:truyen_reader/services/voices.dart';
@@ -78,6 +79,7 @@ void main() {
           fetcher: PageFetcher(cookies: (_) async => '', rendered: (_) async => throw const FetchException('x')),
           settings: st,
           speaker: FakeSpeaker()..block = true,
+          phrases: PhraseStore('${dir.path}/cumtu.hdtp'),
           voices: VoiceStore('${dir.path}/giong'),
           content: (n) => ContentService(db, n, st, quick: () async => q),
         );

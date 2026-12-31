@@ -17,6 +17,7 @@ import 'services/background.dart';
 import 'services/narration.dart';
 import 'services/neural_speaker.dart';
 import 'services/page_fetcher.dart';
+import 'services/phrase_store.dart';
 import 'services/settings.dart';
 import 'services/starter.dart';
 import 'services/stats.dart';
@@ -50,6 +51,16 @@ Future<void> main() async {
     fetcher: PageFetcher(),
     settings: settings,
     voices: voices,
+    phrases: PhraseStore(
+      p.join(dir.path, 'cumtu.hdtp'),
+      bundled: () async {
+        try {
+          return await rootBundle.load('assets/dict/cumtu.hdtp.gz');
+        } catch (_) {
+          return null; // bản cài không đóng kèm kho cụm từ
+        }
+      },
+    ),
     deviceVoices: device.voices,
     speaker: VoiceRouter(settings, voices, device, NeuralSpeaker(voices, DeviceAudioOut(), tmp.path, asset: rootBundle.load)),
   );

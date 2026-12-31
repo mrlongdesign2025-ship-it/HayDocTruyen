@@ -30,7 +30,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
     if (!ok || _query.isEmpty) return ok;
     final s = AppScope.of(context);
-    return '${b.title} ${b.author} ${s.title(b)} ${s.hanViet(b, b.author)}'.toLowerCase().contains(_query);
+    return '${b.title} ${b.author} ${s.title(b)} ${s.hanViet(b, b.title)} ${s.hanViet(b, b.author)} ${s.genres(b).join(' ')}'.toLowerCase().contains(_query);
   }
 
   @override
@@ -60,7 +60,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         else
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 14, 20, 14),
-            child: Text('Nhấn giữ một truyện để cập nhật chương mới hoặc xoá.', style: TextStyle(color: C.muted, fontSize: 13)),
+            child: Text('Nhấn giữ một truyện để sửa tên, đổi bìa, cập nhật chương mới hoặc xoá.', style: TextStyle(color: C.muted, fontSize: 13)),
           ),
         if (list.isEmpty)
           EmptyState(

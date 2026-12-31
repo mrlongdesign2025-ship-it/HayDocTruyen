@@ -80,6 +80,12 @@ enum ReadMode {
 class Book {
   final int id;
   final String title;
+
+  /// Tên người dùng tự đặt.
+  final String? ownTitle;
+
+  /// Bìa do người dùng chọn.
+  final bool ownCover;
   final String author;
   final String description;
   final String? coverPath;
@@ -113,6 +119,8 @@ class Book {
     required this.lastOffset,
     required this.total,
     required this.downloaded,
+    this.ownTitle,
+    this.ownCover = false,
     this.genres = const [],
     this.saved = false,
     this.untilEnd = true,
@@ -128,9 +136,14 @@ class Book {
 
   bool get complete => downloaded >= total;
 
+  /// Bản chỉ để xem trước khi bỏ bìa.
+  Book withoutCover() => Book(id: id, title: title, author: author, description: description, coverPath: null, sourceUrl: sourceUrl, lastChapter: lastChapter, lastOffset: lastOffset, total: total, downloaded: downloaded);
+
   factory Book.fromRow(Map<String, Object?> r) => Book(
     id: r['id'] as int,
     title: r['title'] as String,
+    ownTitle: r['own_title'] as String?,
+    ownCover: r['own_cover'] == 1,
     author: r['author'] as String,
     description: r['description'] as String,
     coverPath: r['cover_path'] as String?,

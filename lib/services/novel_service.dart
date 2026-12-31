@@ -186,6 +186,36 @@ class NovelService extends ChangeNotifier {
     notifyListeners();
   }
 
+  final _asked = <int>{};
+
+  /// Truyện tải từ bản cũ chưa có thể loại: mở lại trang giới thiệu một lần để lấy.
+  Future<void> fillGenres() async {
+    for (final b in await db.untagged()) {
+      if (!_asked.add(b.id)) continue;
+      try {
+        final n = await _parseNovel(await fetcher.html(b.sourceUrl!), b.sourceUrl!);
+        await db.setGenres(b.id, n.genres);
+        if (n.genres.isNotEmpty) notifyListeners();
+      } on FetchException catch (e) {
+        if (e.kind == FetchFailure.gone) await db.setGenres(b.id, const []);
+      }
+    }
+  }
+
+  /// Bỏ bìa tự chọn, lấy lại bìa của trang nguồn nếu có.
+  Future<void> restoreCover(Book b) async {
+    await db.clearCover(b.id);
+    final src = b.sourceUrl;
+    if (src != null) {
+      try {
+        await _saveCover(b.id, await _parseNovel(await fetcher.html(src), src));
+      } on FetchException {
+        // Trang nguồn không mở được thì dùng bìa vẽ sẵn.
+      }
+    }
+    notifyListeners();
+  }
+
   /// Tải tiếp các truyện còn dở khi mở lại app.
   Future<void> resume() async {
     for (final b in await db.books()) {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../models.dart';
+import '../services/genres.dart';
 import '../services/stats.dart';
 import '../ui/art.dart';
 import '../ui/theme.dart';
@@ -37,9 +38,21 @@ class _HomeScreenState extends State<HomeScreen> {
     final wide = isWide(context);
     final books = widget.books;
     final authors = <String, Book>{for (final b in books.reversed) if (b.author.isNotEmpty) s.hanViet(b, b.author): b};
-    final genres = <String>{for (final b in books) for (final g in b.genres) s.translate(b, g)};
+    // Mỗi truyện nằm ở kệ của nhãn đầu tiên; bấm một nhãn thì hiện mọi truyện có nhãn đó.
+    final tags = {for (final b in books) b.id: s.genres(b)};
+    final count = <String, int>{}, shelves = <String, List<Book>>{};
+    for (final b in books) {
+      final g = tags[b.id]!.isEmpty ? const [Genres.none] : tags[b.id]!;
+      for (final x in g) {
+        count[x] = (count[x] ?? 0) + 1;
+      }
+      (shelves[g.first] ??= []).add(b);
+    }
+    // Nhãn nhiều truyện đứng trước, "Chưa phân loại" luôn ở cuối.
+    int order(String a, String b) => a == Genres.none ? 1 : (b == Genres.none ? -1 : count[b]! != count[a]! ? count[b]! - count[a]! : a.compareTo(b));
+    final genres = count.keys.toList()..sort(order);
     final genre = genres.contains(_genre) ? _genre : null;
-    final shown = genre == null ? books : books.where((b) => b.genres.any((g) => s.translate(b, g) == genre)).toList();
+    bool has(Book b) => genre == Genres.none ? tags[b.id]!.isEmpty : tags[b.id]!.contains(genre);
     final h = wide ? 380.0 : 330.0;
     return ListView(
       padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 12, bottom: 150),
@@ -120,22 +133,35 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ],
-          if (genres.isNotEmpty) ...[
-            const SectionTitle('Thể loại'),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Pill('Tất cả', selected: genre == null, onTap: () => setState(() => _genre = null)),
-                  for (final g in genres) Pill(g, selected: genre == g, onTap: () => setState(() => _genre = g)),
-                ],
-              ),
+          const SectionTitle('Thể loại'),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              spacing: 8,
+              children: [
+                Pill('Tất cả', selected: genre == null, onTap: () => setState(() => _genre = null)),
+                for (final g in genres) Pill('$g · ${count[g]}', selected: genre == g, onTap: () => setState(() => _genre = g)),
+              ],
             ),
+          ),
+          if (genre != null) ...[
             const SizedBox(height: 18),
-            BookGrid(shown, onOpen: _open),
-          ],
+            BookGrid(books.where(has).toList(), onOpen: _open),
+          ] else
+            for (final g in shelves.keys.toList()..sort(order)) ...[
+              SectionTitle(g, action: shelves[g]!.length > 2 ? 'Xem hết' : null, onAction: () => setState(() => _genre = g)),
+              SizedBox(
+                height: wide ? 270 : 236,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  itemCount: shelves[g]!.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 14),
+                  itemBuilder: (_, i) => SizedBox(width: wide ? 150 : 130, child: BookCard(shelves[g]![i], onTap: () => _open(shelves[g]![i]))),
+                ),
+              ),
+            ],
         ],
       ],
     );

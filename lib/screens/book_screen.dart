@@ -7,6 +7,7 @@ import '../ui/art.dart';
 import '../ui/book_menu.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'edit_book_screen.dart';
 import 'names_screen.dart';
 import 'player_screen.dart';
 import 'reader_screen.dart';
@@ -130,6 +131,7 @@ class _BookScreenState extends State<BookScreen> {
             style: IconButton.styleFrom(backgroundColor: glass, fixedSize: const Size.square(48)),
             onSelected: (f) => f(),
             itemBuilder: (_) => [
+              PopupMenuItem(value: () => push<void>(context, EditBookScreen(book: _book!)), child: const Text('Sửa tên, bìa, thể loại')),
               if (b.sourceUrl != null && !running) PopupMenuItem(value: () => updateBook(context, _book!), child: const Text('Cập nhật chương mới')),
               if (b.isChinese)
                 PopupMenuItem(
@@ -246,7 +248,7 @@ class _BookScreenState extends State<BookScreen> {
           runSpacing: 8,
           children: [
             if (b.isChinese) _chip('Tiếng Trung · ${b.mode.label}'),
-            for (final g in b.genres) _chip(s.translate(b, g)),
+            for (final g in s.genres(b)) _chip(g),
             if (b.sourceUrl != null) _chip(Uri.tryParse(b.sourceUrl!)?.host ?? ''),
           ],
         ),

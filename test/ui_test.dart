@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:truyen_reader/app_scope.dart';
 import 'package:truyen_reader/data/db.dart';
 import 'package:truyen_reader/main.dart';
 import 'package:truyen_reader/models.dart';
+import 'package:truyen_reader/screens/edit_book_screen.dart';
 import 'package:truyen_reader/screens/extract_screen.dart';
 import 'package:truyen_reader/services/content_service.dart';
 import 'package:truyen_reader/services/page_fetcher.dart';
@@ -160,6 +162,38 @@ void main() {
       await t.tapAt(const Offset(30, 30));
       await wait();
 
+      // Sửa tên, bìa, thể loại; trang chủ tự xếp lại theo nhãn.
+      final kieu = (await t.runAsync(() => db.books()))!.firstWhere((b) => b.title == 'Truyện Kiều');
+      await t.longPress(find.bySemanticsLabel(RegExp('^Truyện Kiều')).first);
+      await wait();
+      await t.tap(find.text('Sửa tên, bìa, thể loại'));
+      await wait();
+      await shot('sua-truyen');
+      await t.enterText(find.byType(TextField).first, 'Đoạn Trường Tân Thanh');
+      await t.dragUntilVisible(find.text('Ngôn tình'), find.byType(ListView).last, const Offset(0, -120));
+      await wait();
+      await t.tap(find.text('Ngôn tình'));
+      await wait();
+      await t.tap(find.text('Lưu'));
+      await wait();
+      expect(find.bySemanticsLabel(RegExp('^Đoạn Trường Tân Thanh')), findsOneWidget);
+      final edited = (await t.runAsync(() => db.book(kieu.id)))!;
+      expect((edited.title, edited.ownTitle), ('Truyện Kiều', 'Đoạn Trường Tân Thanh'));
+      expect(edited.genres, containsAll(['Thơ', 'Ngôn tình']));
+      await tab('Trang chủ');
+      await t.dragUntilVisible(find.textContaining('Ngôn tình · 1'), find.byType(Scrollable).first, const Offset(0, -200));
+      await wait();
+      await t.ensureVisible(find.textContaining('Ngôn tình · 1'));
+      await wait();
+      await shot('the-loai');
+      await t.tap(find.textContaining('Ngôn tình · 1'));
+      await wait();
+      await shot('the-loai-chon');
+      await tab('Thư viện');
+      await t.runAsync(() => db.setTitle(kieu.id, null));
+      s.touch();
+      await wait();
+
       // Truyện Trung: dịch nhanh, đổi về bản gốc, nghe.
       await t.ensureVisible(find.bySemanticsLabel(RegExp('^Thanh Thạch Sơn Hạ')).first);
       await wait();
@@ -257,4 +291,52 @@ void main() {
       sem.dispose();
     });
   }
+
+  testWidgets('chọn ảnh làm bìa: thu nhỏ, lưu, ảnh hỏng thì báo', (t) async {
+    late Directory dir;
+    late LibraryDb db;
+    late Services s;
+    late Uint8List photo;
+    await t.runAsync(() async {
+      dir = await Directory.systemTemp.createTemp('bia');
+      db = await LibraryDb.open(dir.path, factory: databaseFactoryFfiNoIsolate);
+      await db.addParsedBook(const ParsedBook(title: 'Kiếm Lai', chapters: [ParsedChapter('1', 'a')]));
+      final st = Settings(db, MemorySecret());
+      await st.load();
+      s = Services(db: db, fetcher: PageFetcher(cookies: (_) async => '', rendered: (_) async => throw const FetchException('x')), settings: st, speaker: FakeSpeaker(), voices: VoiceStore('${dir.path}/giong'));
+      final r = ui.PictureRecorder();
+      Canvas(r).drawColor(Colors.red, BlendMode.src);
+      final im = await r.endRecording().toImage(2000, 3000);
+      photo = Uint8List.sublistView((await im.toByteData(format: ui.ImageByteFormat.png))!);
+    });
+    final book = (await t.runAsync(() => db.books()))!.single;
+    Uint8List? next = Uint8List.fromList(List.filled(500, 60));
+    Future<void> wait() async {
+      for (var i = 0; i < 8; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await t.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    await t.pumpWidget(AppScope(services: s, child: MaterialApp(home: EditBookScreen(book: book, pick: () async => next))));
+    await t.tap(find.text('Chọn ảnh'));
+    await wait();
+    expect(find.textContaining('Không mở được ảnh này'), findsOneWidget);
+    next = photo;
+    await t.tap(find.text('Chọn ảnh'));
+    await wait();
+    expect(find.bySemanticsLabel('Bìa mới'), findsOneWidget);
+    await t.tap(find.text('Lưu'));
+    await wait();
+    final saved = (await t.runAsync(() => db.book(book.id)))!;
+    expect(saved.ownCover, true);
+    expect(saved.ownTitle, null);
+    await t.runAsync(() async {
+      final c = await ui.instantiateImageCodec(await File(saved.coverPath!).readAsBytes());
+      expect((await c.getNextFrame()).image.height, 1200);
+      await db.close();
+      await dir.delete(recursive: true);
+    });
+    expect(t.takeException(), null);
+  });
 }

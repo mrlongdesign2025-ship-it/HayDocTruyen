@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'data/db.dart';
 import 'services/content_service.dart';
+import 'services/genres.dart';
 import 'services/narration.dart';
 import 'services/novel_service.dart';
 import 'services/page_fetcher.dart';
@@ -63,7 +64,10 @@ class Services {
     return _titles[s] ??= q.hanViet(s);
   }
 
-  String title(Book b) => hanViet(b, b.title);
+  String title(Book b) => b.ownTitle ?? hanViet(b, b.title);
+
+  /// Thể loại đã gộp về tên chung; rỗng nếu trang nguồn không ghi.
+  List<String> genres(Book b) => Genres.tidy(b.genres, translate: (g) => translate(b, g));
 
   /// Tên chương, mô tả, thể loại: dịch nghĩa.
   String translate(Book b, String s, [Map<String, String> names = const {}]) {

@@ -162,7 +162,7 @@ class BookCard extends StatelessWidget {
       label: '$title, ${book.total} chương',
       onTap: onTap,
       onLongPress: () => showBookMenu(context, book),
-      onLongPressHint: 'cập nhật hoặc xoá',
+      onLongPressHint: 'sửa, cập nhật hoặc xoá',
       excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,

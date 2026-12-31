@@ -46,3 +46,7 @@ Bản đóng kèm có gộp thêm dữ liệu cộng đồng từ https://key.vi
 Bộ lọc quảng cáo (assets/adblock/rules.json.gz), gộp từ:
 - ABPVN List: https://github.com/abpvn/abpvn, GPL-3.0.
 - EasyList, EasyList China: https://easylist.to, GPL-3.0-or-later hoặc CC BY-SA 3.0-or-later.
+
+------------------------------------------------------------
+Tên quốc tế của tác phẩm và nhân vật (assets/dict/quocte.tsv.gz)
+Nguồn: Wikidata, https://www.wikidata.org, CC0 1.0. Dựng lại bằng tool/get_wikidata.py và tool/build_world.py.

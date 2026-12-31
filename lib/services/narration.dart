@@ -105,6 +105,13 @@ class Narration extends ChangeNotifier {
   DateTime? _since;
 
   bool get active => book != null;
+
+  /// Truyện đang nghe vừa đổi tên hoặc bìa.
+  void renew(Book b) {
+    if (book?.id != b.id) return;
+    book = b;
+    notifyListeners();
+  }
   bool isReading(int bookId, int chapterIndex) => book?.id == bookId && chapter == chapterIndex;
 
   static const _charsPerSecond = 14.0;
@@ -345,7 +352,7 @@ class NarrationHandler extends BaseAudioHandler {
         MediaItem(
           id: '${b.id}/${n.chapter}',
           title: n.text?.title ?? n.chapters[n.chapter].title,
-          album: b.title,
+          album: b.ownTitle ?? b.title,
           artist: b.author,
           duration: n.duration,
           artUri: b.coverPath == null ? null : Uri.file(b.coverPath!),

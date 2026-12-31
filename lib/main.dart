@@ -67,7 +67,7 @@ Future<void> main() async {
   runApp(ReaderApp(services: s));
   s.warmUp();
   BackgroundDownloads(s.novels, db);
-  s.novels.resume().ignore();
+  s.novels.resume().then((_) => s.novels.fillGenres()).ignore();
   try {
     await NarrationHandler.attach(s.narration);
   } catch (e) {

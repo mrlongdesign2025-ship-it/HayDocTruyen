@@ -42,6 +42,18 @@ SideStore hoặc AltStore để cài và cập nhật ngay trong store:
 
 Nguồn và giấy phép dữ liệu: `assets/dict/LICENSES.txt`.
 
+## Thể loại, tên và bìa truyện
+
+Khi tải, app đọc thể loại trên trang nguồn, gộp các cách viết về một tên (`lib/services/genres.dart`) và
+xếp truyện vào kệ tương ứng ở trang chủ. Truyện tải từ bản cũ được hỏi lại trang nguồn một lần.
+Tên, bìa và thể loại tự sửa được giữ nguyên khi cập nhật chương mới.
+
+## Tên quốc tế
+
+Phim, sách, bài hát, trò chơi và người nước ngoài giữ tên quốc tế khi dịch nhanh; tác phẩm gốc Trung vẫn
+dịch sang tiếng Việt. Dữ liệu lấy từ Wikidata (CC0), dựng lại bằng `tool/get_wikidata.py`,
+`tool/get_wikidata_cn.py` rồi `tool/build_world.py`.
+
 ## Chặn quảng cáo
 
 Trình duyệt trong app chặn theo `assets/adblock/rules.json.gz` (gộp từ ABPVN và EasyList) và

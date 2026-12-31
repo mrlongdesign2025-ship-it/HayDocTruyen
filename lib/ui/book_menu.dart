@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../models.dart';
+import '../screens/edit_book_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Nhấn giữ một truyện: cập nhật chương mới, dừng hoặc tải tiếp, xoá.
+/// Nhấn giữ một truyện: sửa thông tin, cập nhật chương mới, dừng hoặc tải tiếp, xoá.
 Future<void> showBookMenu(BuildContext context, Book book) {
   final s = AppScope.of(context);
   final running = s.novels.running(book.id);
@@ -50,6 +51,7 @@ Future<void> showBookMenu(BuildContext context, Book book) {
                   web ? () => updateBook(context, book) : null,
                 ),
               ],
+              item(Icons.edit_outlined, 'Sửa tên, bìa, thể loại', null, () => push<void>(context, EditBookScreen(book: book))),
               item(book.saved ? Icons.favorite_rounded : Icons.favorite_border_rounded, book.saved ? 'Bỏ yêu thích' : 'Yêu thích', null, () async {
                 await s.db.setSaved(book.id, !book.saved);
                 s.touch();

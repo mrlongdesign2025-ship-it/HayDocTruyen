@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:html/dom.dart';
@@ -5,6 +6,7 @@ import 'package:html/parser.dart' as hp;
 
 import '../models.dart';
 import '../translate/quick_translator.dart';
+import 'genres.dart';
 import 'text_cleaner.dart';
 
 /// Bóc tách truyện từ HTML. Thuần Dart, không phụ thuộc mạng hay WebView.
@@ -199,8 +201,30 @@ class Extractor {
 
   static List<String> _genres(Document d) {
     final out = <String>{};
-    final m = _meta(d, 'og:novel:category');
-    if (m != null) out.addAll(m.split(RegExp(r'[,，/ ]+')));
+    void add(String t) {
+      final g = _norm(t).replaceAll('|', ' ');
+      if (g.length > 1 && g.length < 24 && !Genres.junk(g)) out.add(g);
+    }
+
+    final m = _meta(d, 'og:novel:category') ?? _meta(d, 'book:genre');
+    if (m != null) m.split(RegExp(m.runes.any(QuickTranslator.isHan) ? r'[,，、/| ]+' : r'[,，、/|]+')).forEach(add);
+    _labelled(d).forEach(add);
+    for (final j in d.querySelectorAll('script[type="application/ld+json"]')) {
+      final g = RegExp(r'"genre"\s*:\s*(\[[^\]]*\]|"[^"]*")').firstMatch(j.text)?[1];
+      if (g == null) continue;
+      try {
+        final v = jsonDecode(g);
+        for (final x in v is List ? v : '$v'.split(',')) {
+          add('$x');
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+    // Đường dẫn đầu trang và link thẻ: chỉ nhận chữ chắc chắn là thể loại.
+    for (final a in d.querySelectorAll('.breadcrumb a,.breadcrumbs a,.crumbs a,.con_top a,.path a,.bread a,[class*="genre"] a,[class*="tag"] a,a[href*="/tag"],a[href*="genre="],a[href*="/sort/"],a[href*="/class/"],a[href*="/fenlei/"]').take(60)) {
+      if (Genres.known(a.text) && (a.parent?.querySelectorAll('a').length ?? 0) <= 12) add(a.text);
+    }
     for (final a in d.querySelectorAll(
       '[itemprop="genre"],a[href*="the-loai/"],a[href*="/genre/"],a[href*="/category/"]',
     )) {
@@ -214,9 +238,42 @@ class Extractor {
         p = p.parent;
       }
       final t = _norm(a.text);
-      if (!menu && t.length > 1 && t.length < 24) out.add(t);
+      if (!menu) add(t);
     }
-    return out.where((g) => g.isNotEmpty).take(6).toList();
+    final seen = <String>{};
+    return out.where((g) => seen.add(Genres.tidy([g]).firstOrNull ?? g)).take(8).toList();
+  }
+
+  static final _genreLabel = RegExp(r'^\W*(?:thể loại(?: truyện)?|genres?|tags?|nhãn|小说类型|小說類型|作品类型|作品分类|类别|類別|分类|分類|类型|類型|标签|標籤|题材|題材)\s*[:：]\s*', caseSensitive: false, unicode: true);
+
+  /// "Thể loại: Tiên hiệp, Trọng sinh", "类别：玄幻小说" trong khung thông tin truyện.
+  static Iterable<String> _labelled(Document d) sync* {
+    for (final e in d.querySelectorAll('p,span,div,li,td,th,dt,dd,b,strong,label,h3,h4')) {
+      final t = _norm(e.text);
+      if (t.length > 160) continue;
+      final m = _genreLabel.firstMatch(t);
+      if (m == null) continue;
+      var box = e;
+      var rest = t.substring(m.end);
+      if (rest.isEmpty) {
+        // Nhãn đứng riêng, giá trị nằm ở phần tử kế bên.
+        final next = e.nextElementSibling ?? e.parent;
+        if (next == null) continue;
+        box = next;
+        rest = _norm(next.text).replaceFirst(_genreLabel, '');
+        if (rest.length > 160) continue;
+      }
+      final links = box.querySelectorAll('a').map((a) => _norm(a.text)).where((x) => x.isNotEmpty).toList();
+      if (links.isNotEmpty && links.length <= 15) {
+        yield* links;
+      } else if (rest.runes.any(QuickTranslator.isHan)) {
+        // "类别：玄幻 作者：…": chỉ lấy tới khoảng trắng đầu tiên.
+        yield* rest.split(RegExp(r'\s')).first.split(RegExp('[,，、/]'));
+      } else {
+        yield* rest.split(RegExp(r'\s*[,，;/•·|]\s*|\s+-\s+'));
+      }
+      return;
+    }
   }
 
   static String _author(Document d) {

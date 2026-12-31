@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'phrase_book.dart';
+import 'world_names.dart';
 
 /// Dịch nhanh Trung → Việt, chạy hoàn toàn trên máy: ghép cụm dài nhất theo từ
 /// điển, đọc Hán Việt cho tên riêng, sắp lại vài cấu trúc câu cho thuận tiếng Việt.
@@ -20,6 +21,9 @@ class QuickTranslator {
   /// Kho cụm từ tải thêm; không có thì chỉ dùng từ điển trong app.
   PhraseBook? book;
 
+  /// Tên quốc tế của phim, sách, bài hát, người nước ngoài.
+  WorldNames? world;
+
   /// Độ hiếm (-10·ln tần suất) và từ loại, dùng để tách từ và sắp trật tự câu.
   final Map<String, int> _cost;
   final Map<String, String> _pos;
@@ -29,8 +33,8 @@ class QuickTranslator {
   static Future<QuickTranslator>? _shared;
   static Future<QuickTranslator> load() => _shared ??= () async {
     final b = await rootBundle.load('assets/dict/zhvi.tsv.gz');
-    final bytes = Uint8List.sublistView(b);
-    return Isolate.run(() => QuickTranslator.fromGzip(bytes));
+    final bytes = Uint8List.sublistView(b), names = Uint8List.sublistView(await rootBundle.load('assets/dict/quocte.tsv.gz'));
+    return Isolate.run(() => QuickTranslator.fromGzip(bytes)..world = WorldNames.fromGzip(names));
   }();
 
   factory QuickTranslator.fromGzip(List<int> bytes) {
@@ -64,7 +68,7 @@ class QuickTranslator {
     return QuickTranslator._(words, own, cost, pos, hv, simp);
   }
 
-  static const _maxWord = 8;
+  static const _maxWord = 10;
   static bool isHan(int c) => (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff);
 
   /// Văn bản có phải tiếng Trung không (bỏ qua tiếng Nhật có kana).
@@ -237,7 +241,12 @@ class QuickTranslator {
     if (!text.runes.any(isHan)) return text;
     final nm = {for (final e in names.entries) simplify(e.key): e.value};
     final longest = nm.keys.fold(_maxWord, (m, k) => k.length > m ? k.length : m);
-    return simplify(text).split('\n').map((l) => _line(l, nm, longest)).join('\n');
+    final found = <String, String>{};
+    final s = world?.joinDotted(simplify(text), found) ?? simplify(text);
+    // Tên người dùng tự đặt luôn thắng.
+    final all = found.isEmpty ? nm : {...found, ...nm};
+    final most = found.keys.fold(longest, (m, k) => k.length > m ? k.length : m);
+    return s.split('\n').map((l) => _line(l, all, most)).join('\n');
   }
 
   String _line(String s, Map<String, String> names, int longest) {
@@ -264,6 +273,17 @@ class QuickTranslator {
         _segment(s.substring(i, j), names, longest, out);
         i = j;
         continue;
+      }
+      // Tác phẩm nước ngoài giữ tên quốc tế; tác phẩm Trung dịch như thường.
+      if (s[i] == '《') {
+        final e = s.indexOf('》', i);
+        final title = e > i + 1 && e - i < 50 ? s.substring(i + 1, e) : '';
+        final w = title.isEmpty || names.containsKey(title) ? null : world?.work(title);
+        if (w != null) {
+          out.addAll([const _Tok('《', '«', '.'), _Tok(title, w, 'N'), const _Tok('》', '»', '.')]);
+          i = e + 1;
+          continue;
+        }
       }
       if (_punct.containsKey(s[i])) {
         out.add(_Tok(s[i], _punct[s[i]]!, '.'));
@@ -314,6 +334,7 @@ class QuickTranslator {
       for (var k = 2; k <= longest && i + k <= n; k++) {
         final w = s.substring(i, i + k);
         if (names.containsKey(w)) step(k, 0, 'N');
+        if (world?.name(w) != null) step(k, 20 * k, 'W');
         final c = _cost[w];
         if (c != null) step(k, c, '');
         final at = book?.find(s, i, i + k) ?? 0;
@@ -333,6 +354,7 @@ class QuickTranslator {
       final w = s.substring(from[e], e);
       out.add(switch (kind[e]) {
         'N' => _Tok(w, names[w]!, 'N'),
+        'W' => _Tok(w, world!.name(w)!, 'N'),
         'B' => _Tok(w, book![w]!, 'N'),
         'm' => _Tok(w, _sayNumber(w), 'm'),
         'o' => _Tok(w, 'thứ ${_sayNumber(w.substring(1)).replaceFirst(RegExp(r'^một$'), 'nhất').replaceFirst(RegExp(r'^bốn$'), 'tư')}', 'o'),

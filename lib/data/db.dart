@@ -19,11 +19,12 @@ class LibraryDb {
     final db = await (factory ?? databaseFactory).openDatabase(
       p.join(dir, 'library.db'),
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
         onUpgrade: (d, from, _) async {
           if (from < 2) await _v2(d);
           if (from < 3) await _v3(d);
+          if (from < 4) await _v4(d);
         },
         onCreate: (d, _) async {
           await d.execute(
@@ -46,9 +47,15 @@ class LibraryDb {
           );
           await _v2(d);
           await _v3(d);
+          await _v4(d);
         },
       ),
     );
+    // iPad đổi thư mục của app sau mỗi lần cập nhật: trỏ lại bìa về thư mục hiện tại.
+    for (final r in await db.query('books', columns: ['id', 'cover_path'], where: 'cover_path IS NOT NULL')) {
+      final old = r['cover_path'] as String, now = p.join(covers.path, p.basename(old));
+      if (old != now) await db.update('books', {'cover_path': now}, where: 'id=?', whereArgs: [r['id']]);
+    }
     return LibraryDb(db, covers.path);
   }
 
@@ -76,6 +83,13 @@ class LibraryDb {
       await d.execute('ALTER TABLE books ADD COLUMN $c');
     }
     await d.execute('ALTER TABLE chapters ADD COLUMN next_url TEXT');
+  }
+
+  /// Tên, bìa, thể loại người dùng tự đặt; tagged: đã hỏi trang nguồn về thể loại.
+  static Future<void> _v4(Database d) async {
+    for (final c in ['own_title TEXT', 'own_cover INTEGER NOT NULL DEFAULT 0', 'own_genres INTEGER NOT NULL DEFAULT 0', 'tagged INTEGER NOT NULL DEFAULT 0']) {
+      await d.execute('ALTER TABLE books ADD COLUMN $c');
+    }
   }
 
   Future<void> close() => _db.close();
@@ -113,12 +127,14 @@ class LibraryDb {
         'description': n.description,
         'source_url': n.sourceUrl,
         'genres': n.genres.join('|'),
+        'tagged': 1,
         'until_end': n.untilEnd ? 1 : 0,
         ..._lang('${n.title} ${n.chapters.take(20).map((c) => c.title).join(' ')}'),
         'touched_at': _now,
       });
     } else {
       id = found.first['id'] as int;
+      if (n.genres.isNotEmpty) await t.update('books', {'genres': n.genres.join('|'), 'tagged': 1}, where: 'id=? AND own_genres=0', whereArgs: [id]);
       final rows = await t.query(
         'chapters',
         columns: ['idx', 'url'],
@@ -238,23 +254,51 @@ class LibraryDb {
     return id;
   }
 
-  Future<void> setCover(int id, List<int> bytes) async {
-    final f = File(p.join(_coverDir, '$id.img'));
+  /// Lưu bìa. Bìa từ trang nguồn ([own] = false) không bao giờ đè bìa người dùng chọn.
+  Future<void> setCover(int id, List<int> bytes, {bool own = false}) async {
+    final b = await book(id);
+    if (b == null || b.ownCover && !own) return;
+    // Mỗi lần một tên file mới, để màn hình không hiện lại ảnh cũ trong bộ nhớ đệm.
+    final f = File(p.join(_coverDir, '$id-${DateTime.now().microsecondsSinceEpoch}.img'));
     await f.writeAsBytes(bytes, flush: true);
-    await _db.update(
-      'books',
-      {'cover_path': f.path},
-      where: 'id=?',
-      whereArgs: [id],
-    );
+    await _db.update('books', {'cover_path': f.path, 'own_cover': own ? 1 : 0}, where: 'id=?', whereArgs: [id]);
+    await _dropCovers(id, keep: f.path);
   }
+
+  /// Bỏ bìa đang dùng, trở về bìa vẽ sẵn.
+  Future<void> clearCover(int id) async {
+    await _db.update('books', {'cover_path': null, 'own_cover': 0}, where: 'id=?', whereArgs: [id]);
+    await _dropCovers(id);
+  }
+
+  Future<void> _dropCovers(int id, {String? keep}) async {
+    await for (final f in Directory(_coverDir).list()) {
+      final n = p.basename(f.path);
+      if (f is File && f.path != keep && (n == '$id.img' || n.startsWith('$id-'))) await f.delete();
+    }
+  }
+
+  /// Đặt tên riêng; null hoặc rỗng là dùng lại tên gốc.
+  Future<void> setTitle(int id, String? title) =>
+      _db.update('books', {'own_title': (title ?? '').trim().isEmpty ? null : title!.trim()}, where: 'id=?', whereArgs: [id]);
+
+  /// Thể loại từ trang nguồn không đè thể loại người dùng tự chọn.
+  Future<void> setGenres(int id, List<String> genres, {bool own = false}) => _db.update(
+    'books',
+    {'genres': genres.join('|'), 'tagged': 1, if (own) 'own_genres': 1},
+    where: own ? 'id=?' : 'id=? AND own_genres=0',
+    whereArgs: [id],
+  );
+
+  /// Truyện web tải từ bản cũ, chưa có thể loại và chưa hỏi lại trang nguồn.
+  Future<List<Book>> untagged() async =>
+      (await _db.rawQuery("$_bookSelect WHERE b.tagged=0 AND b.genres='' AND b.source_url IS NOT NULL ORDER BY b.touched_at DESC")).map(Book.fromRow).toList();
 
   Future<void> deleteBook(int id) async {
     await _db.delete('chapters', where: 'book_id=?', whereArgs: [id]);
     await _db.delete('names', where: 'book_id=?', whereArgs: [id]);
     await _db.delete('books', where: 'id=?', whereArgs: [id]);
-    final f = File(p.join(_coverDir, '$id.img'));
-    if (await f.exists()) await f.delete();
+    await _dropCovers(id);
   }
 
   Future<List<ChapterRow>> chapters(int bookId, {bool missing = false}) async =>

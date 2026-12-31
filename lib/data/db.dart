@@ -1,0 +1,331 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import '../models.dart';
+import '../translate/quick_translator.dart';
+
+/// Tủ truyện offline (SQLite).
+class LibraryDb {
+  LibraryDb(this._db, this._coverDir);
+  final Database _db;
+  final String _coverDir;
+
+  static Future<LibraryDb> open(String dir, {DatabaseFactory? factory}) async {
+    final covers = Directory(p.join(dir, 'covers'));
+    await covers.create(recursive: true);
+    final db = await (factory ?? databaseFactory).openDatabase(
+      p.join(dir, 'library.db'),
+      options: OpenDatabaseOptions(
+        version: 2,
+        onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
+        onUpgrade: (d, from, _) async {
+          if (from < 2) await _v2(d);
+        },
+        onCreate: (d, _) async {
+          await d.execute(
+            '''CREATE TABLE books(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL, author TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '', cover_path TEXT,
+            source_url TEXT, last_chapter INTEGER NOT NULL DEFAULT 0,
+            last_offset REAL NOT NULL DEFAULT 0, touched_at INTEGER NOT NULL)''',
+          );
+          await d.execute('''CREATE TABLE chapters(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+            idx INTEGER NOT NULL, title TEXT NOT NULL, url TEXT, content TEXT,
+            UNIQUE(book_id, idx))''');
+          await d.execute('''CREATE TABLE bookmarks(
+            url TEXT PRIMARY KEY, title TEXT NOT NULL)''');
+          await d.execute(
+            'CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)',
+          );
+          await _v2(d);
+        },
+      ),
+    );
+    return LibraryDb(db, covers.path);
+  }
+
+  static Future<void> _v2(Database d) async {
+    for (final c in [
+      "genres TEXT NOT NULL DEFAULT ''",
+      'saved INTEGER NOT NULL DEFAULT 0',
+      "lang TEXT NOT NULL DEFAULT 'vi'",
+      "mode TEXT NOT NULL DEFAULT 'original'",
+    ]) {
+      await d.execute('ALTER TABLE books ADD COLUMN $c');
+    }
+    await d.execute('ALTER TABLE chapters ADD COLUMN vi_title TEXT');
+    await d.execute('ALTER TABLE chapters ADD COLUMN vi_content TEXT');
+    await d.execute('''CREATE TABLE names(
+      book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      zh TEXT NOT NULL, vi TEXT NOT NULL, PRIMARY KEY(book_id, zh))''');
+    await d.execute('''CREATE TABLE reading_log(
+      day TEXT PRIMARY KEY, seconds INTEGER NOT NULL DEFAULT 0,
+      chapters INTEGER NOT NULL DEFAULT 0)''');
+  }
+
+  Future<void> close() => _db.close();
+  int get _now => DateTime.now().millisecondsSinceEpoch;
+
+  static const _bookSelect = '''SELECT b.*,
+    (SELECT COUNT(*) FROM chapters c WHERE c.book_id=b.id) AS total,
+    (SELECT COUNT(*) FROM chapters c WHERE c.book_id=b.id AND c.content IS NOT NULL) AS downloaded
+    FROM books b''';
+
+  Future<List<Book>> books() async => (await _db.rawQuery(
+    '$_bookSelect ORDER BY b.touched_at DESC, b.id DESC',
+  )).map(Book.fromRow).toList();
+
+  Future<Book?> book(int id) async {
+    final r = await _db.rawQuery('$_bookSelect WHERE b.id=?', [id]);
+    return r.isEmpty ? null : Book.fromRow(r.first);
+  }
+
+  /// Thêm truyện web. Nếu đã có (cùng nguồn) thì chỉ thêm các chương mới.
+  Future<int> upsertWebNovel(NovelInfo n) => _db.transaction((t) async {
+    final found = await t.query(
+      'books',
+      columns: ['id'],
+      where: 'source_url=?',
+      whereArgs: [n.sourceUrl],
+    );
+    int id;
+    var known = <String>{};
+    var next = 0;
+    if (found.isEmpty) {
+      id = await t.insert('books', {
+        'title': n.title,
+        'author': n.author,
+        'description': n.description,
+        'source_url': n.sourceUrl,
+        'genres': n.genres.join('|'),
+        ..._lang('${n.title} ${n.chapters.take(20).map((c) => c.title).join(' ')}'),
+        'touched_at': _now,
+      });
+    } else {
+      id = found.first['id'] as int;
+      final rows = await t.query(
+        'chapters',
+        columns: ['idx', 'url'],
+        where: 'book_id=?',
+        whereArgs: [id],
+      );
+      for (final r in rows) {
+        known.add('${r['url']}');
+        if ((r['idx'] as int) >= next) next = (r['idx'] as int) + 1;
+      }
+    }
+    final b = t.batch();
+    for (final c in n.chapters) {
+      if (!known.add(c.url)) continue;
+      b.insert('chapters', {
+        'book_id': id,
+        'idx': next++,
+        'title': c.title,
+        'url': c.url,
+      });
+    }
+    await b.commit(noResult: true);
+    return id;
+  });
+
+  static Map<String, Object> _lang(String sample) => QuickTranslator.looksChinese(sample)
+      ? {'lang': 'zh', 'mode': ReadMode.quick.name}
+      : const {};
+
+  Future<void> setMode(int id, ReadMode m) =>
+      _db.update('books', {'mode': m.name}, where: 'id=?', whereArgs: [id]);
+
+  Future<void> setSaved(int id, bool v) =>
+      _db.update('books', {'saved': v ? 1 : 0}, where: 'id=?', whereArgs: [id]);
+
+  Future<Map<String, String>> names(int bookId) async => {
+    for (final r in await _db.query('names', where: 'book_id=?', whereArgs: [bookId], orderBy: 'zh'))
+      r['zh'] as String: r['vi'] as String,
+  };
+
+  Future<void> setName(int bookId, String zh, String? vi) => vi == null
+      ? _db.delete('names', where: 'book_id=? AND zh=?', whereArgs: [bookId, zh])
+      : _db.insert('names', {
+          'book_id': bookId,
+          'zh': zh,
+          'vi': vi,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+
+  Future<(String title, String text)?> translated(int chapterId) async {
+    final r = await _db.query(
+      'chapters',
+      columns: ['title', 'vi_title', 'vi_content'],
+      where: 'id=? AND vi_content IS NOT NULL',
+      whereArgs: [chapterId],
+    );
+    if (r.isEmpty) return null;
+    return ((r.first['vi_title'] ?? r.first['title']) as String, r.first['vi_content'] as String);
+  }
+
+  Future<void> saveTranslated(int chapterId, String? title, String? text) => _db.update(
+    'chapters',
+    {'vi_title': title, 'vi_content': text},
+    where: 'id=?',
+    whereArgs: [chapterId],
+  );
+
+  static String _day(DateTime d) =>
+      '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+
+  Future<void> logReading({int seconds = 0, int chapters = 0, DateTime? at}) => _db.rawInsert(
+    '''INSERT INTO reading_log(day, seconds, chapters) VALUES(?,?,?)
+       ON CONFLICT(day) DO UPDATE SET
+       seconds = seconds + excluded.seconds, chapters = chapters + excluded.chapters''',
+    [_day(at ?? DateTime.now()), seconds, chapters],
+  );
+
+  Future<List<DayLog>> readingLog() async => (await _db.query('reading_log', orderBy: 'day DESC', limit: 400))
+      .map((r) => DayLog(DateTime.parse(r['day'] as String), r['seconds'] as int, r['chapters'] as int))
+      .toList();
+
+  Future<int> addParsedBook(ParsedBook n) async {
+    final id = await _db.transaction((t) async {
+      final id = await t.insert('books', {
+        'title': n.title,
+        'author': n.author,
+        'description': n.description,
+        'genres': n.genres.join('|'),
+        ..._lang(n.chapters.map((c) => c.text).firstWhere((t) => t.length > 60, orElse: () => n.title)),
+        'touched_at': _now,
+      });
+      final b = t.batch();
+      for (var i = 0; i < n.chapters.length; i++) {
+        b.insert('chapters', {
+          'book_id': id,
+          'idx': i,
+          'title': n.chapters[i].title,
+          'content': n.chapters[i].text,
+        });
+      }
+      await b.commit(noResult: true);
+      return id;
+    });
+    if (n.cover != null) await setCover(id, n.cover!);
+    return id;
+  }
+
+  Future<void> setCover(int id, List<int> bytes) async {
+    final f = File(p.join(_coverDir, '$id.img'));
+    await f.writeAsBytes(bytes, flush: true);
+    await _db.update(
+      'books',
+      {'cover_path': f.path},
+      where: 'id=?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteBook(int id) async {
+    await _db.delete('chapters', where: 'book_id=?', whereArgs: [id]);
+    await _db.delete('names', where: 'book_id=?', whereArgs: [id]);
+    await _db.delete('books', where: 'id=?', whereArgs: [id]);
+    final f = File(p.join(_coverDir, '$id.img'));
+    if (await f.exists()) await f.delete();
+  }
+
+  Future<List<ChapterRow>> chapters(int bookId, {bool missing = false}) async =>
+      (await _db.rawQuery(
+            '''SELECT id, idx, title, url, content IS NOT NULL AS ok
+            FROM chapters WHERE book_id=? ${missing ? 'AND content IS NULL' : ''}
+            ORDER BY idx''',
+            [bookId],
+          ))
+          .map(
+            (r) => ChapterRow(
+              r['id'] as int,
+              r['idx'] as int,
+              r['title'] as String,
+              r['url'] as String?,
+              r['ok'] == 1,
+            ),
+          )
+          .toList();
+
+  Future<String?> content(int chapterId) async {
+    final r = await _db.query(
+      'chapters',
+      columns: ['content'],
+      where: 'id=?',
+      whereArgs: [chapterId],
+    );
+    return r.isEmpty ? null : r.first['content'] as String?;
+  }
+
+  Future<void> saveContent(int chapterId, String text) => _db.update(
+    'chapters',
+    {'content': text},
+    where: 'id=?',
+    whereArgs: [chapterId],
+  );
+
+  /// Nối thêm một chương vào cuối (chế độ lần theo nút "chương sau").
+  /// Trả về false nếu truyện đã có chương với URL này.
+  Future<bool> appendChapter(
+    int bookId,
+    String title,
+    String url,
+    String text,
+  ) => _db.transaction((t) async {
+    final dup = await t.query(
+      'chapters',
+      columns: ['id'],
+      where: 'book_id=? AND url=?',
+      whereArgs: [bookId, url],
+    );
+    if (dup.isNotEmpty) return false;
+    final m = await t.rawQuery(
+      'SELECT COALESCE(MAX(idx),-1)+1 AS n FROM chapters WHERE book_id=?',
+      [bookId],
+    );
+    await t.insert('chapters', {
+      'book_id': bookId,
+      'idx': m.first['n'],
+      'title': title,
+      'url': url,
+      'content': text,
+    });
+    return true;
+  });
+
+  Future<void> saveProgress(int bookId, int idx, double offset) => _db.update(
+    'books',
+    {'last_chapter': idx, 'last_offset': offset, 'touched_at': _now},
+    where: 'id=?',
+    whereArgs: [bookId],
+  );
+
+  Future<List<(String url, String title)>> bookmarks() async =>
+      (await _db.query(
+        'bookmarks',
+        orderBy: 'title COLLATE NOCASE',
+      )).map((r) => (r['url'] as String, r['title'] as String)).toList();
+
+  Future<void> addBookmark(String url, String title) => _db.insert(
+    'bookmarks',
+    {'url': url, 'title': title},
+    conflictAlgorithm: ConflictAlgorithm.replace,
+  );
+
+  Future<void> removeBookmark(String url) =>
+      _db.delete('bookmarks', where: 'url=?', whereArgs: [url]);
+
+  Future<Map<String, String>> settings() async => {
+    for (final r in await _db.query('settings'))
+      r['k'] as String: r['v'] as String,
+  };
+
+  Future<void> saveSetting(String k, String v) => _db.insert('settings', {
+    'k': k,
+    'v': v,
+  }, conflictAlgorithm: ConflictAlgorithm.replace);
+}

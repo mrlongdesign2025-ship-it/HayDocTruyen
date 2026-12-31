@@ -1,0 +1,41 @@
+# Tạo file IPA chưa ký cho iPad/iPhone rồi đăng vào mục Releases.
+# AltStore, SideStore hoặc Sideloadly sẽ ký lại bằng Apple ID của người cài.
+name: iPad IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ipa
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.5
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Đóng gói IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/ios/iphoneos/Runner.app out/Payload/
+          (cd out && zip -qry HayDocTruyen.ipa Payload)
+          cp assets/logo.png out/logo.png
+          python3 tool/altstore_source.py "$GITHUB_REPOSITORY" out/HayDocTruyen.ipa out/source.json
+      - name: Đăng bản phát hành
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)"
+          TAG="ipad-$V-$GITHUB_RUN_NUMBER"
+          gh release create "$TAG" out/HayDocTruyen.ipa out/source.json out/logo.png \
+            --target "$GITHUB_SHA" --title "HayDocTruyen $V cho iPad" \
+            --notes "File IPA chưa ký. Cài bằng SideStore, AltStore hoặc Sideloadly với Apple ID của bạn." --latest

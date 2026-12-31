@@ -1,0 +1,228 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:truyen_reader/app_scope.dart';
+import 'package:truyen_reader/data/db.dart';
+import 'package:truyen_reader/main.dart';
+import 'package:truyen_reader/models.dart';
+import 'package:truyen_reader/screens/extract_screen.dart';
+import 'package:truyen_reader/services/content_service.dart';
+import 'package:truyen_reader/services/page_fetcher.dart';
+import 'package:truyen_reader/services/settings.dart';
+import 'package:truyen_reader/services/starter.dart';
+import 'package:truyen_reader/services/voices.dart';
+import 'package:truyen_reader/translate/quick_translator.dart';
+
+import 'narration_test.dart' show FakeSpeaker, MemorySecret;
+
+/// Chạy qua các màn hình chính ở cỡ điện thoại và iPad.
+/// Đặt SHOTS=thư_mục và --update-goldens để lưu ảnh chụp.
+void main() {
+  final shots = Platform.environment['SHOTS'];
+  final q = QuickTranslator.fromGzip(File('assets/dict/zhvi.tsv.gz').readAsBytesSync());
+
+  setUpAll(() async {
+    sqfliteFfiInit();
+    Future<void> font(String family, List<String> paths) async {
+      final l = FontLoader(family);
+      for (final p in paths) {
+        l.addFont(File(p).readAsBytes().then(ByteData.sublistView));
+      }
+      await l.load();
+    }
+
+    final sdk = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+    await font('BeVietnamPro', [for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) 'assets/fonts/BeVietnamPro-$w.ttf']);
+    await font('Literata', ['assets/fonts/Literata.ttf']);
+    for (final f in ['Lora', 'Bitter', 'Nunito', 'Lexend']) {
+      await font(f, ['assets/fonts/$f.ttf']);
+    }
+    await font('MaterialIcons', ['$sdk/MaterialIcons-Regular.otf']);
+  });
+
+  for (final (device, size, dpr) in const [
+    ('phone', Size(1080, 2340), 2.625),
+    ('small', Size(720, 1280), 2.0),
+    ('ipad', Size(1640, 2360), 2.0),
+    ('ipad-ngang', Size(2360, 1640), 2.0),
+  ]) {
+    testWidgets('đi hết các màn hình trên $device', (t) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = dpr;
+      addTearDown(t.view.reset);
+
+      late Directory dir;
+      late LibraryDb db;
+      late Services s;
+      await t.runAsync(() async {
+        dir = await Directory.systemTemp.createTemp('ui');
+        db = await LibraryDb.open(dir.path, factory: databaseFactoryFfiNoIsolate);
+        await addStarterBooks(db);
+        await db.addParsedBook(ParsedBook(
+          title: 'Truyện Kiều',
+          author: 'Nguyễn Du',
+          genres: const ['Thơ', 'Cổ điển'],
+          description: 'Mười lăm năm lưu lạc của Vương Thuý Kiều. ' * 6,
+          chapters: [for (var i = 1; i <= 20; i++) ParsedChapter('Chương $i', '${'Trăm năm trong cõi người ta, chữ tài chữ mệnh khéo là ghét nhau. ' * 3}\n' * 12)],
+        ));
+        for (var d = 0; d < 3; d++) {
+          await db.logReading(seconds: 720, chapters: 2, at: DateTime.now().subtract(Duration(days: d)));
+        }
+        final st = Settings(db, MemorySecret());
+        await st.load();
+        s = Services(
+          db: db,
+          fetcher: PageFetcher(cookies: (_) async => '', rendered: (_) async => throw const FetchException('x')),
+          settings: st,
+          speaker: FakeSpeaker()..block = true,
+          voices: VoiceStore('${dir.path}/giong'),
+          content: (n) => ContentService(db, n, st, quick: () async => q),
+        );
+        await s.warmUp();
+      });
+
+      Future<void> wait() async {
+        for (var i = 0; i < 6; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await t.pump(const Duration(milliseconds: 200));
+        }
+        expect(t.takeException(), null);
+      }
+
+      var n = 0;
+      Future<void> shot(String name) async {
+        n++;
+        if (shots == null) return;
+        await expectLater(find.byType(MaterialApp), matchesGoldenFile('$shots/$device-$n-$name.png'));
+      }
+
+      Future<void> tab(String label) async {
+        await t.tap(find.bySemanticsLabel(label).last);
+        await wait();
+      }
+
+      final sem = t.ensureSemantics();
+      await t.pumpWidget(ReaderApp(services: s));
+      await t.runAsync(() => precacheImage(const AssetImage('assets/logo.png'), t.element(find.byType(MaterialApp))));
+      await wait();
+      expect(find.text('Truyện Kiều'), findsWidgets);
+      expect(find.text('3 ngày'), findsOneWidget);
+      await shot('trang-chu');
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -600));
+      await wait();
+      await shot('trang-chu-duoi');
+      await tab('Khám phá');
+      await shot('kham-pha');
+      expect(find.text('Wikidich'), findsOneWidget);
+      await tab('Cá nhân');
+      await shot('ca-nhan');
+      await t.dragUntilVisible(find.text('Giọng đọc'), find.byType(Scrollable).last, const Offset(0, -150));
+      await wait();
+      await t.tap(find.text('Giọng đọc'));
+      await wait();
+      expect(find.text('Tải 22 MB'), findsOneWidget);
+      expect(find.text('Tải 129 MB'), findsOneWidget);
+      await shot('giong-doc');
+      await t.tapAt(const Offset(30, 30));
+      await wait();
+      await tab('Thư viện');
+      await shot('thu-vien');
+
+      // Truyện Trung: dịch nhanh, đổi về bản gốc, nghe.
+      await t.tap(find.bySemanticsLabel(RegExp('^Thanh Thạch Sơn Hạ')).first);
+      await wait();
+      await shot('truyen');
+      await t.ensureVisible(find.text('Đọc truyện'));
+      await wait();
+      await t.tap(find.text('Đọc truyện'));
+      await wait();
+      expect(find.textContaining('Lục Thanh'), findsWidgets);
+      await shot('doc-dich');
+      await t.longPress(find.textContaining('Lục Thanh').first);
+      await wait();
+      expect(find.textContaining('陆青'), findsOneWidget);
+      await shot('doan-goc');
+      await t.tapAt(const Offset(30, 30));
+      await wait();
+      await t.tap(find.byTooltip('Cỡ chữ và cách dịch'));
+      await wait();
+      await t.tap(find.bySemanticsLabel('Nền Đất nung'));
+      await wait();
+      await t.tap(find.text('Lora'));
+      await wait();
+      expect(s.settings.font, ReaderFont.lora);
+      expect(s.settings.paper, ReaderPaper.clay);
+      await shot('cai-dat-doc');
+      await t.tap(find.text('Bản gốc'));
+      await wait();
+      expect(find.textContaining('陆青'), findsWidgets);
+      expect((await t.runAsync(() => db.books()))!.firstWhere((b) => b.isChinese).mode, ReadMode.original);
+      await t.tap(find.byTooltip('Cỡ chữ và cách dịch'));
+      await wait();
+      await t.tap(find.text('Dịch nhanh'));
+      await wait();
+      await t.tap(find.byTooltip('Mở màn nghe'));
+      await wait();
+      expect(s.narration.playing, true);
+      await shot('nghe');
+      await t.tap(find.byTooltip('Tới 10 giây'));
+      await wait();
+      expect(s.narration.line, greaterThan(0));
+      await t.tap(find.byTooltip('Thu nhỏ'));
+      await wait();
+      await shot('doc-khi-nghe');
+      await t.tap(find.byTooltip('Tạm dừng đọc'));
+      await wait();
+      expect(s.narration.playing, false);
+      await t.tap(find.byTooltip('Đóng'));
+      await wait();
+      await t.tap(find.byTooltip('Quay lại'));
+      await wait();
+      await shot('mini-player');
+      await t.tap(find.byTooltip('Tắt phần nghe'));
+      await wait();
+
+      // Truyện Việt: cuộn, sang chương, lưu tiến độ.
+      await t.tap(find.bySemanticsLabel(RegExp('^Truyện Kiều')).first);
+      await wait();
+      await t.ensureVisible(find.text('Đọc truyện'));
+      await wait();
+      await t.tap(find.text('Đọc truyện'));
+      await wait();
+      await t.drag(find.byType(SingleChildScrollView).last, const Offset(0, -300));
+      await wait();
+      await t.tap(find.byTooltip('Sang chương sau'));
+      await wait();
+      expect(find.text('2/20'), findsOneWidget);
+      await t.tap(find.byTooltip('Đóng'));
+      await wait();
+      expect(find.text('Đọc tiếp chương 2'), findsOneWidget);
+      await shot('truyen-viet');
+      await t.tap(find.byTooltip('Danh sách chương'));
+      await wait();
+      await shot('muc-luc');
+      await t.tapAt(const Offset(30, 30));
+      await wait();
+      await t.tap(find.byTooltip('Quay lại'));
+      await wait();
+
+      final page = '<h1>青云剑</h1><p>作者：王小明</p>${[for (var i = 1; i <= 42; i++) '<a href="/mau/$i.html">第$i章 风起</a>'].join()}';
+      final ctx = t.element(find.byType(HomeShell));
+      Navigator.push(ctx, MaterialPageRoute<void>(builder: (_) => ExtractScreen(url: 'https://a.vn/mau/', html: page)));
+      await wait();
+      expect(find.text('Tải 42 chương'), findsOneWidget);
+      await shot('boc-tach');
+
+      await t.pumpWidget(const SizedBox());
+      await t.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await db.close();
+        await dir.delete(recursive: true);
+      });
+      sem.dispose();
+    });
+  }
+}

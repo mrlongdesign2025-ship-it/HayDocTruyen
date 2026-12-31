@@ -1,0 +1,7 @@
+Giọng đọc không nằm sẵn trong app mà tải từ https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models khi người dùng bấm tải.
+
+Giọng Việt VAIS: mô hình Piper vi_VN-vais1000-medium, huấn luyện trên VAIS-1000: A Vietnamese Speech Synthesis Corpus, https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus, giấy phép Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/.
+
+Supertonic 3: Copyright (c) 2026 Supertone Inc. Mô hình theo giấy phép OpenRAIL-M, https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE. Giấy phép này cấm một số mục đích sử dụng, như giả giọng người khác để lừa đảo.
+
+Bộ chạy mô hình sherpa-onnx: Copyright (c) Xiaomi Corporation, giấy phép Apache 2.0, https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE.

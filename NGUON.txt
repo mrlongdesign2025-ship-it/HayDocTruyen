@@ -1,0 +1,2 @@
+KorvaTTS, https://huggingface.co/dogenthq/KorvaTTS (bản e5c8c218e93c1d8daa53bfe0e62b8fbc5a5e991d), giấy phép Apache 2.0, http://www.apache.org/licenses/LICENSE-2.0
+Thay đổi so với bản gốc: trọng số được nén về số nguyên 8 bit theo từng kênh; giữ lại hai giọng khanh_vy (0) và phuong_linh (1); bảng ký tự và giọng đổi sang dạng nhị phân của sherpa-onnx.

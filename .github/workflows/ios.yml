@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ipa:
-    runs-on: macos-15-intel # máy Apple Silicon của GitHub hay hết chỗ
+    runs-on: macos-26-intel # Xcode 26; máy Apple Silicon của GitHub hay hết chỗ
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +27,15 @@ jobs:
         run: |
           mkdir -p out/Payload
           cp -R build/ios/iphoneos/Runner.app out/Payload/
-          (cd out && zip -qry HayDocTruyen.ipa Payload)
+          APP=out/Payload/Runner.app
+          find "$APP" -name .DS_Store -delete
+          xattr -cr "$APP"
+          # Ký tạm từ trong ra ngoài để chữ ký khớp nội dung; công cụ cài sẽ thay bằng chứng chỉ của người dùng.
+          for f in "$APP"/Frameworks/*.framework; do codesign --force --sign - --timestamp=none "$f"; done
+          codesign --force --sign - --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          (cd out && zip -qrX HayDocTruyen.ipa Payload)
+          python3 tool/check_ipa.py out/HayDocTruyen.ipa
           cp assets/logo.png out/logo.png
           python3 tool/altstore_source.py "$GITHUB_REPOSITORY" out/HayDocTruyen.ipa out/source.json
       - name: Đăng bản phát hành
@@ -38,4 +46,4 @@ jobs:
           TAG="ipad-$V-$GITHUB_RUN_NUMBER"
           gh release create "$TAG" out/HayDocTruyen.ipa out/source.json out/logo.png \
             --target "$GITHUB_SHA" --title "HayDocTruyen $V cho iPad" \
-            --notes "File IPA chưa ký. Cài bằng SideStore, AltStore hoặc Sideloadly với Apple ID của bạn." --latest
+            --notes "Cài bằng Sideloadly, SideStore hoặc AltStore: công cụ sẽ ký bằng Apple ID của bạn. SHA-256: $(shasum -a 256 out/HayDocTruyen.ipa | cut -d' ' -f1)" --latest

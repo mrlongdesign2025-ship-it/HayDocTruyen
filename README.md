@@ -24,8 +24,8 @@ Trong Xcode: Runner > Signing & Capabilities > chọn Team, đổi Bundle Identi
 trùng, cắm iPad rồi bấm Run. Apple ID miễn phí: app chạy 7 ngày rồi phải cài lại.
 
 Không có máy Mac: mỗi lần đẩy mã lên nhánh `main`, GitHub Actions (`.github/workflows/ios.yml`)
-build file IPA chưa ký và đăng vào mục Releases. Cài bằng SideStore, AltStore hoặc
-Sideloadly với Apple ID miễn phí. Nếu kho mã công khai, có thể thêm nguồn này vào
+build file IPA (ký tạm, đã qua `tool/check_ipa.py`) và đăng vào mục Releases. Cài bằng
+Sideloadly, SideStore hoặc AltStore: công cụ ký lại bằng Apple ID của người cài. Nếu kho mã công khai, có thể thêm nguồn này vào
 SideStore hoặc AltStore để cài và cập nhật ngay trong store:
 
     https://github.com/<chủ kho>/<tên kho>/releases/latest/download/source.json

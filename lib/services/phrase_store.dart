@@ -13,6 +13,12 @@ import '../translate/quick_translator.dart';
 
 const _source = 'https://raw.githubusercontent.com/duongden/script-vietphrase-translator/aaf3aa6455e9c097c614e50823263aa57596557b';
 
+// Hàm ngoài lớp: việc chạy ở luồng riêng không được kéo theo kết nối mạng của kho.
+Future<Uint8List> _unzip(Uint8List z) => Isolate.run(() => Uint8List.fromList(gzip.decode(z)));
+Future<Uint8List> _read(String path) => Isolate.run(() => File(path).readAsBytesSync());
+Future<Uint8List> _pack(String phrases, String names, Map<String, String> simp) =>
+    Isolate.run(() => PhraseBook.build(phrases: phrases, names: names, simplify: (s) => s.split('').map((c) => simp[c] ?? c).join()));
+
 /// Kho cụm từ VietPhrase cho Dịch nhanh: có sẵn trong app, tải về, hoặc nhập từ tệp.
 class PhraseStore extends ChangeNotifier {
   PhraseStore(this.path, {http.Client? client, this.bundled, this.files = published}) : _client = client ?? http.Client();
@@ -44,9 +50,8 @@ class PhraseStore extends ChangeNotifier {
   Future<void> attach(QuickTranslator q) async {
     _quick = q;
     if (own) {
-      final f = path;
       try {
-        return _use(await Isolate.run(() => File(f).readAsBytesSync()));
+        return _use(await _read(path));
       } catch (e) {
         debugPrint('Từ điển trên máy bị hỏng, bỏ qua: $e');
         await File(path).delete().catchError((_) => File(path));
@@ -61,8 +66,7 @@ class PhraseStore extends ChangeNotifier {
       _quick?.book = null;
       return notifyListeners();
     }
-    final z = Uint8List.sublistView(b);
-    _use(await Isolate.run(() => Uint8List.fromList(gzip.decode(z))));
+    _use(await _unzip(Uint8List.sublistView(b)));
   }
 
   void _use(Uint8List b) {
@@ -97,7 +101,7 @@ class PhraseStore extends ChangeNotifier {
   /// Nhập từ tệp: "chữ Hán=nghĩa" (VietPhrase.txt) hoặc kho đã dựng (.hdtp, .gz).
   Future<bool> import(Uint8List bytes) => _job(() async {
     var b = bytes;
-    if (b.length > 2 && b[0] == 0x1f && b[1] == 0x8b) b = await Isolate.run(() => Uint8List.fromList(gzip.decode(bytes)));
+    if (b.length > 2 && b[0] == 0x1f && b[1] == 0x8b) b = await _unzip(b);
     if (b.length > 12 && ascii.decode(b.sublist(0, 4), allowInvalid: true) == 'HDTP') return _save(b);
     final wide = b.length > 2 && b[0] == 0xff && b[1] == 0xfe;
     final text = wide ? String.fromCharCodes([for (var i = 2; i + 1 < b.length; i += 2) b[i] | b[i + 1] << 8]) : utf8.decode(b, allowMalformed: true);
@@ -113,8 +117,7 @@ class PhraseStore extends ChangeNotifier {
     progress = 1;
     notifyListeners();
     final q = _quick ??= await QuickTranslator.load();
-    final simp = q.simplified;
-    final b = await Isolate.run(() => PhraseBook.build(phrases: phrases, names: names, simplify: (s) => s.split('').map((c) => simp[c] ?? c).join()));
+    final b = await _pack(phrases, names, q.simplified);
     if (PhraseBook(b).length < 50) throw const FormatException('Tệp không phải từ điển dạng "chữ Hán=nghĩa".');
     await _save(b);
   }
@@ -140,6 +143,9 @@ class PhraseStore extends ChangeNotifier {
       error = e.message;
     } on FileSystemException {
       error = 'Không ghi được vào máy. Kiểm tra dung lượng trống rồi thử lại.';
+    } on ArgumentError catch (e) {
+      debugPrint('$e');
+      error = 'App không nạp được từ điển này.';
     } catch (_) {
       error = 'Mất kết nối khi tải. Bấm Tải để thử lại.';
     } finally {

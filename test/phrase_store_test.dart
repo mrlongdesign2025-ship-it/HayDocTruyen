@@ -84,4 +84,23 @@ void main() {
     expect(s.count, 85);
     expect(await s.import(Uint8List.fromList(packed)), true);
   });
+
+  test('nhập tệp nén và kho đóng kèm khi kho giữ kết nối mạng thật', () async {
+    final q = fresh();
+    final packed = Uint8List.fromList(gzip.encode(PhraseBook.build(phrases: phrases, names: names, simplify: q.simplify)));
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    server.listen((r) => r.response
+      ..statusCode = 404
+      ..close());
+    final s = PhraseStore('${dir.path}/that.hdtp', bundled: () async => ByteData.sublistView(packed), files: [('http://127.0.0.1:${server.port}/x', 1, '')]);
+    s.addListener(() => s.count);
+    await s.attach(q);
+    expect(s.count, 85);
+    expect(await s.download(), false);
+    expect(await s.import(packed), true, reason: s.error);
+    expect(s.own, true);
+    await s.attach(fresh());
+    expect(s.count, 85);
+    await server.close(force: true);
+  });
 }

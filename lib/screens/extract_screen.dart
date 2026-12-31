@@ -243,7 +243,9 @@ class _ExtractScreenState extends State<ExtractScreen> {
         if (n.author.isNotEmpty) Text('Tác giả: ${_vi(n.author, name: true)}'),
         Text('Tìm thấy ${n.chapters.length} chương trong mục lục'),
         const Text('Nếu trang chỉ liệt kê một phần, app tự lần theo nút chương sau tới khi hết truyện.', style: TextStyle(color: C.muted, fontSize: 13)),
-        if (_vi(n.title, name: true) != n.title) Text('Truyện tiếng Trung: ${_vi(n.title, name: true)}. Tải về rồi đọc bản dịch trong app.', style: const TextStyle(color: C.muted)),
+        if (_vi(n.title, name: true) != n.title) Text('Truyện tiếng Trung: ${_vi(n.title, name: true)}. Tải xong là đọc bằng tiếng Việt, không cần mạng.', style: const TextStyle(color: C.muted)),
+        if (QuickTranslator.looksChinese(n.title) && AppScope.of(context).phrases?.ready == false)
+          const Text('Muốn dịch sát hơn, hãy thêm Từ điển VietPhrase trong tab Cá nhân.', style: TextStyle(color: C.muted, fontSize: 13)),
         if (n.chapters.length > 1) ...[
           const SizedBox(height: 16),
           Text(

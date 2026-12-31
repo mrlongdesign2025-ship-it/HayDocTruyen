@@ -1,32 +1,5 @@
 import 'package:path/path.dart' as p;
 
-/// Máy chủ quảng cáo/popup bị chặn trong trình duyệt của app.
-const adHosts = [
-  'doubleclick.net',
-  'googlesyndication.com',
-  'googleadservices.com',
-  'adservice.google.com',
-  'adnxs.com',
-  'popads.net',
-  'popcash.net',
-  'propellerads.com',
-  'exoclick.com',
-  'juicyads.com',
-  'adsterra.com',
-  'onclickads.net',
-  'mgid.com',
-  'taboola.com',
-  'outbrain.com',
-  'admicro.vn',
-  'adtima.vn',
-  'eclick.vn',
-  'ambientplatform.vn',
-  'innity.com',
-];
-
-bool isAdHost(String host) =>
-    adHosts.any((h) => host == h || host.endsWith('.$h'));
-
 /// Chuyển chữ gõ ở thanh địa chỉ thành URL, hoặc thành trang tìm kiếm.
 String? addressToUrl(String input) {
   final s = input.trim();

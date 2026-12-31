@@ -42,6 +42,12 @@ SideStore hoặc AltStore để cài và cập nhật ngay trong store:
 
 Nguồn và giấy phép dữ liệu: `assets/dict/LICENSES.txt`.
 
+## Chặn quảng cáo
+
+Trình duyệt trong app chặn theo `assets/adblock/rules.json.gz` (gộp từ ABPVN và EasyList) và
+`lib/services/ad_script.dart` (tự mở tab, tự nhảy trang, lớp phủ). Cập nhật danh sách:
+tải các tệp ghi ở đầu `tool/build_adblock.py` rồi chạy script đó.
+
 ## Giọng đọc
 
 Người dùng tải giọng trong app, có kiểm mã băm. Giọng Hà Nội (Khánh Vy, Phương Linh) là mô hình KorvaTTS đã nén 8 bit, nằm ở nhánh `giong`; VAIS lấy từ trang phát hành sherpa-onnx.

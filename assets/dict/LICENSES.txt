@@ -41,3 +41,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 Từ điển VietPhrase (tải thêm trong app, hoặc đóng kèm bản cài riêng)
 Nguồn: https://github.com/duongden/script-vietphrase-translator, GPL-3.0-only (Vietphrase.txt, Names.txt).
 Bản đóng kèm có gộp thêm dữ liệu cộng đồng từ https://key.vietphrase.info.
+
+------------------------------------------------------------
+Bộ lọc quảng cáo (assets/adblock/rules.json.gz), gộp từ:
+- ABPVN List: https://github.com/abpvn/abpvn, GPL-3.0.
+- EasyList, EasyList China: https://easylist.to, GPL-3.0-or-later hoặc CC BY-SA 3.0-or-later.

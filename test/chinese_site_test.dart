@@ -6,10 +6,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:truyen_reader/data/db.dart';
 import 'package:truyen_reader/models.dart';
+import 'package:truyen_reader/services/content_service.dart';
 import 'package:truyen_reader/services/extractor.dart';
 import 'package:truyen_reader/services/file_import.dart';
 import 'package:truyen_reader/services/novel_service.dart';
 import 'package:truyen_reader/services/page_fetcher.dart';
+import 'package:truyen_reader/services/settings.dart';
+import 'package:truyen_reader/translate/quick_translator.dart';
+
+class _NoSecret implements SecretStore {
+  @override
+  Future<String?> read() async => null;
+  @override
+  Future<void> write(String? value) async {}
+}
 
 void main() {
   sqfliteFfiInit();
@@ -67,8 +77,22 @@ void main() {
     final chain = await svc.addFromChapter(u, await svc.readChapter(u), 'x');
     await svc.download(chain);
     expect((await db.chapters(chain)).map((c) => c.title), [for (var i = 8; i <= 12; i++) '第$i章 风起']);
-    await db.close();
+
+    // Mất mạng: mọi chương đã tải vẫn mở ra tiếng Việt, bản gốc còn nguyên.
     await server.close(force: true);
+    final q = QuickTranslator.fromGzip(File('assets/dict/zhvi.tsv.gz').readAsBytesSync());
+    final content = ContentService(db, svc, Settings(db, _NoSecret()), quick: () async => q);
+    final w = Stopwatch()..start();
+    for (final c in await db.chapters(id)) {
+      final t = await content.load(b, c, b.mode);
+      expect(t.speech, 'vi-VN');
+      expect('${t.title} ${t.lines.join()}'.runes.any(QuickTranslator.isHan), false, reason: t.lines.first);
+      expect(t.title, startsWith('Chương '));
+      expect(t.lines.join(), contains('mở mắt'));
+      expect((await content.load(b, c, ReadMode.original)).title, startsWith('第'));
+    }
+    expect(w.elapsedMilliseconds, lessThan(3000));
+    await db.close();
     await dir.delete(recursive: true);
   });
 

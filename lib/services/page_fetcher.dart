@@ -4,9 +4,14 @@ import 'dart:convert';
 import 'dart:io' show IOException;
 import 'dart:typed_data';
 
+
 import 'package:charset/charset.dart' show gbk;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
+
+import 'ad_block.dart';
+import 'ad_web.dart';
 
 /// Vì sao không tải được: quyết định nên chờ, bỏ qua hay báo lỗi.
 enum FetchFailure { network, busy, gone, other }
@@ -182,13 +187,25 @@ class PageFetcher {
 
   static Future<String> _loadWithWebView(String url) async {
     final done = Completer<void>();
+    final ads = await AdBlock.load();
+    final page = Uri.parse(url).host;
     final view = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri(url)),
       initialSettings: InAppWebViewSettings(
         userAgent: mobileUserAgent,
         blockNetworkImage: true,
         mediaPlaybackRequiresUserGesture: true,
+        useShouldOverrideUrlLoading: true,
+        useShouldInterceptRequest: defaultTargetPlatform == TargetPlatform.android,
+        contentBlockers: adContentBlockers(ads),
       ),
+      shouldInterceptRequest: (_, r) async => !(r.isForMainFrame ?? false) && ads.blocks(r.url, page: page) ? blockedResponse() : null,
+      // Tải xong rồi mà trang còn tự nhảy sang web khác thì bỏ, kẻo lấy nhầm nội dung quảng cáo.
+      shouldOverrideUrlLoading: (_, a) async {
+        final u = a.request.url;
+        final ok = u != null && ads.judge(u, page: page, opening: !done.isCompleted) == NavVerdict.allow;
+        return ok || !a.isForMainFrame ? NavigationActionPolicy.ALLOW : NavigationActionPolicy.CANCEL;
+      },
       onLoadStop: (_, _) {
         if (!done.isCompleted) done.complete();
       },

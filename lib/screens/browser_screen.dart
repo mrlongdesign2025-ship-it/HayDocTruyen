@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_scope.dart';
+import '../services/ad_block.dart';
+import '../services/ad_script.dart';
+import '../services/ad_web.dart';
 import '../services/browser_logic.dart';
 import '../services/file_import.dart';
 import '../services/page_fetcher.dart';
@@ -49,7 +52,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
   List<(String, String)> _bookmarks = const [];
   bool _started = false;
 
-  static final _settings = InAppWebViewSettings(
+  /// Bộ lọc quảng cáo; null khi đang nạp.
+  AdBlock? _ads;
+
+  /// Trang đang mở, để biết đâu là link sang web khác.
+  String _here = '';
+
+  /// Đang mở trang do người dùng hoặc app yêu cầu: cho phép chuyển hướng tới khi tải xong.
+  bool _opening = true;
+  final _blocked = ValueNotifier(0);
+  DateTime _asked = DateTime(0);
+
+  bool get _guard => !AppScope.of(context).settings.adsAllowed(_here);
+
+  InAppWebViewSettings _settings(bool guard) => InAppWebViewSettings(
     userAgent: mobileUserAgent,
     useShouldOverrideUrlLoading: true,
     useOnDownloadStart: true,
@@ -58,17 +74,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     mediaPlaybackRequiresUserGesture: true,
     allowFileAccess: false,
     allowContentAccess: false,
-    // Không dùng contentBlockers: bản Android gửi thêm một HEAD cho mỗi tài nguyên.
+    // Không dùng contentBlockers trên Android: bản đó gửi thêm một HEAD cho mỗi tài nguyên.
     useShouldInterceptRequest: defaultTargetPlatform == TargetPlatform.android,
-    contentBlockers: defaultTargetPlatform == TargetPlatform.iOS
-        ? [
-            for (final h in adHosts)
-              ContentBlocker(
-                trigger: ContentBlockerTrigger(urlFilter: '.*[./]${h.replaceAll('.', '\\.')}/.*'),
-                action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
-              ),
-          ]
-        : const [],
+    contentBlockers: guard ? adContentBlockers(_ads!) : const [],
   );
 
   @override
@@ -77,7 +85,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (_started) return;
     _started = true;
     _address.text = addressToUrl(widget.start) ?? '';
+    _here = Uri.tryParse(_address.text)?.host ?? '';
     _loadBookmarks();
+    AdBlock.load().then((a) {
+      if (mounted) setState(() => _ads = a);
+    });
   }
 
   @override
@@ -85,6 +97,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _later?.cancel();
     _address.dispose();
     _focus.dispose();
+    _blocked.dispose();
     super.dispose();
   }
 
@@ -97,12 +110,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final url = addressToUrl(input);
     if (url == null) return;
     _focus.unfocus();
+    _go(url);
+  }
+
+  void _go(String url) {
+    _opening = true;
     _web?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
   }
 
   Future<void> _back() async {
     final nav = Navigator.of(context);
     if (await (_web?.canGoBack() ?? Future.value(false))) {
+      _opening = true;
       await _web!.goBack();
     } else {
       nav.pop();
@@ -110,7 +129,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _loaded(WebUri? u) {
+    _opening = false;
     _urlChanged(u);
+    _dressPage();
     _later?.cancel();
     _checkLanguage();
     // Nhiều trang nạp thêm nội dung bằng JavaScript sau khi mở.
@@ -265,13 +286,72 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final u = a.request.url;
     if (u == null) return NavigationActionPolicy.CANCEL;
     if (const {'http', 'https', 'about', 'data', 'blob'}.contains(u.scheme)) {
-      return NavigationActionPolicy.ALLOW;
+      if (!_guard) return NavigationActionPolicy.ALLOW;
+      if (!a.isForMainFrame) {
+        return _ads!.blocks(u, page: _here) ? NavigationActionPolicy.CANCEL : NavigationActionPolicy.ALLOW;
+      }
+      final v = _ads!.judge(u, page: _here, opening: _opening);
+      if (v == NavVerdict.allow) return NavigationActionPolicy.ALLOW;
+      _blocked.value++;
+      if (v == NavVerdict.ask) _offer(u.toString());
+      return NavigationActionPolicy.CANCEL;
     }
     // Link mở app khác chỉ chạy khi chính người dùng bấm.
     if (const {'mailto', 'tel'}.contains(u.scheme) && (a.hasGesture ?? false)) {
       await launchUrl(u);
     }
     return NavigationActionPolicy.CANCEL;
+  }
+
+  /// Báo đã chặn, kèm nút mở nếu đó là link người dùng thật sự cần.
+  void _offer(String url) {
+    final now = DateTime.now();
+    if (!mounted || now.difference(_asked) < const Duration(seconds: 2)) return;
+    _asked = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Đã chặn trang tự chuyển sang ${Uri.parse(url).host}'),
+          action: SnackBarAction(label: 'Vẫn mở', textColor: C.yellow, onPressed: () => _go(url)),
+        ),
+      );
+  }
+
+  /// Link sang web khác mà người dùng vừa bấm.
+  void _link(List<dynamic> a) {
+    if (a.length < 2 || a[0] is! String) return;
+    final u = Uri.tryParse(a[0] as String);
+    if (u == null || (u.scheme != 'http' && u.scheme != 'https')) return;
+    if (_ads!.isAdHost(u.host)) {
+      _blocked.value++;
+    } else if (a[1] == true) {
+      _go(u.toString());
+    } else {
+      _blocked.value++;
+      _offer(u.toString());
+    }
+  }
+
+  /// Ẩn các ô quảng cáo của riêng trang này.
+  Future<void> _dressPage() async {
+    final web = _web;
+    if (web == null) return;
+    await web.evaluateJavascript(
+      source: _guard ? 'window.__hdtCss && __hdtCss(${jsonEncode(_ads!.hidden(_here))})' : 'window.__hdtOff && __hdtOff()',
+    );
+  }
+
+  Future<void> _toggleAds() async {
+    final st = AppScope.of(context).settings;
+    final on = !_guard;
+    st.allowAds(_here, !on);
+    _blocked.value = 0;
+    setState(() {});
+    showMessage(context, on ? 'Đã bật chặn quảng cáo cho $_here' : 'Đã tắt chặn quảng cáo cho $_here. Trang có thể tự nhảy tab.');
+    if (defaultTargetPlatform == TargetPlatform.iOS) await _web?.setSettings(settings: _settings(on));
+    _opening = true;
+    await _web?.reload();
   }
 
   Future<void> _toggleBookmark() async {
@@ -290,6 +370,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _urlChanged(WebUri? u) {
+    if (u != null && u.host.isNotEmpty) {
+      if (!sameSite(u.host, _here)) _blocked.value = 0;
+      _here = u.host;
+    }
     if (u != null && !_focus.hasFocus) {
       _address.text = u.toString() == 'about:blank' ? '' : u.toString();
     }
@@ -334,7 +418,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         body: Column(
           children: [
             if (_askSource) _sourceBar(),
-            Expanded(child: _page()),
+            Expanded(child: _ads == null ? const Center(child: CircularProgressIndicator()) : _page()),
           ],
         ),
         floatingActionButton: FloatingActionButton.extended(
@@ -352,9 +436,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 IconButton(tooltip: 'Quay lại', onPressed: _back, icon: const Icon(Icons.arrow_back_rounded)),
-                IconButton(tooltip: 'Tiến tới', onPressed: () => _web?.goForward(), icon: const Icon(Icons.arrow_forward_rounded)),
+                IconButton(tooltip: 'Tiến tới', onPressed: () {
+                    _opening = true;
+                    _web?.goForward();
+                  }, icon: const Icon(Icons.arrow_forward_rounded)),
+                ValueListenableBuilder(
+                  valueListenable: _blocked,
+                  builder: (_, n, _) => IconButton(
+                    tooltip: _guard ? 'Đang chặn quảng cáo, bấm để tắt cho trang này' : 'Bật chặn quảng cáo cho trang này',
+                    onPressed: _ads == null || _here.isEmpty ? null : _toggleAds,
+                    icon: Badge(
+                      isLabelVisible: _guard && n > 0,
+                      label: Text(n > 99 ? '99+' : '$n'),
+                      backgroundColor: C.yellow,
+                      textColor: C.ink,
+                      child: Icon(_guard ? Icons.shield_rounded : Icons.remove_moderator_outlined),
+                    ),
+                  ),
+                ),
                 IconButton(tooltip: 'Tải lại trang', onPressed: () => _web?.reload(), icon: const Icon(Icons.refresh_rounded)),
-                FilledButton.icon(
+                Flexible(
+                  child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 44),
                     backgroundColor: _lang == _Lang.off ? Colors.white : C.ink,
@@ -365,11 +467,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   icon: _translating
                       ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.translate_rounded, size: 18),
-                  label: Text(switch (_lang) {
+                  label: Text(maxLines: 1, overflow: TextOverflow.ellipsis, switch (_lang) {
                     _Lang.off => 'Dịch trang',
                     _Lang.quick => 'Dịch nhanh',
                     _Lang.ai => 'Dịch AI',
                   }),
+                ),
                 ),
               ],
             ),
@@ -411,16 +514,33 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Widget _page() => Stack(
     children: [
       InAppWebView(
-        initialSettings: _settings,
+        initialSettings: _settings(_guard),
+        initialUserScripts: UnmodifiableListView([
+          UserScript(source: adGuardScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, forMainFrameOnly: false),
+        ]),
         initialUrlRequest: URLRequest(url: WebUri(addressToUrl(widget.start) ?? 'about:blank')),
-        onWebViewCreated: (c) => _web = c,
+        onWebViewCreated: (c) {
+          _web = c;
+          c.addJavaScriptHandler(handlerName: 'hdtLink', callback: _link);
+          c.addJavaScriptHandler(handlerName: 'hdtBlocked', callback: (_) => _blocked.value++);
+        },
+        onLoadStart: (_, u) {
+          _urlChanged(u);
+          _dressPage();
+        },
         onProgressChanged: (_, p) => setState(() => _progress = p / 100),
         onUpdateVisitedHistory: (_, u, _) => _urlChanged(u),
         onLoadStop: (_, u) => _loaded(u),
+        onReceivedError: (_, r, _) {
+          if (r.isForMainFrame ?? false) _opening = false;
+        },
         shouldOverrideUrlLoading: (_, a) => _navigate(a),
         onDownloadStartRequest: (_, r) => _download(r),
-        shouldInterceptRequest: (_, r) async =>
-            isAdHost(r.url.host) ? WebResourceResponse(contentType: 'text/plain', statusCode: 403, reasonPhrase: 'Blocked', data: Uint8List(0)) : null,
+        shouldInterceptRequest: (_, r) async {
+          if (!mounted || (r.isForMainFrame ?? false) || !_guard || !_ads!.blocks(r.url, page: _here)) return null;
+          _blocked.value++;
+          return blockedResponse();
+        },
         onPermissionRequest: (_, r) async => PermissionResponse(resources: r.resources, action: PermissionResponseAction.DENY),
         onGeolocationPermissionsShowPrompt: (_, origin) async => GeolocationPermissionShowPromptResponse(origin: origin, allow: false, retain: false),
       ),

@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../data/db.dart';
 import '../translate/claude_translator.dart';
+import 'ad_block.dart';
 
 enum ReaderPaper {
   white('Trắng', Color(0xFFF1F0F5), Color(0xFFFFFFFF), Color(0xFF1C1C1F)),
@@ -83,6 +84,16 @@ class Settings extends ChangeNotifier {
   bool autoTranslateWeb = true;
   AiModel aiModel = AiModel.opus;
   final sources = <StorySource, String>{};
+
+  /// Trang mà người dùng tắt chặn quảng cáo.
+  final _adSites = <String>{};
+  bool adsAllowed(String host) => host.isNotEmpty && _adSites.contains(siteOf(host));
+  void allowAds(String host, bool allow) {
+    allow ? _adSites.add(siteOf(host)) : _adSites.remove(siteOf(host));
+    _db.saveSetting('adSites', _adSites.join(' '));
+    notifyListeners();
+  }
+
   String? apiKey;
   bool get hasAi => (apiKey ?? '').isNotEmpty;
 
@@ -103,6 +114,7 @@ class Settings extends ChangeNotifier {
     autoTranslateWeb = m['autoWeb'] != 'false';
     feeling = m['feeling'] != 'false';
     aiModel = AiModel.values.asNameMap()[m['ai']] ?? aiModel;
+    _adSites.addAll((m['adSites'] ?? '').split(' ').where((s) => s.isNotEmpty));
     for (final x in StorySource.values) {
       final u = m['src_${x.name}'] ?? '';
       if (u.isNotEmpty) sources[x] = u;

@@ -322,7 +322,7 @@ class _BookScreenState extends State<BookScreen> {
         children: [
           const Text('Link nguồn', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          SelectableText(url, maxLines: 3, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.4)),
+          SelectableText(url, minLines: 1, maxLines: 3, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.4)),
           const SizedBox(height: 8),
           Text(
             [

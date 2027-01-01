@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -86,6 +87,8 @@ class ReaderApp extends StatelessWidget {
       title: 'HayDocTruyen',
       debugShowCheckedModeBanner: false,
       theme: appTheme(),
+      // Trên Windows: kéo các kệ truyện bằng chuột như vuốt tay.
+      scrollBehavior: const MaterialScrollBehavior().copyWith(dragDevices: PointerDeviceKind.values.toSet()),
       builder: (_, child) => AnnotatedRegion(value: SystemUiOverlayStyle.dark.copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.transparent), child: child!),
       home: const HomeShell(),
     ),

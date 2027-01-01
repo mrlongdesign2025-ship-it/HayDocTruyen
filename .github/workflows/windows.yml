@@ -70,3 +70,22 @@ jobs:
           gh release create "windows-$V-$GITHUB_RUN_NUMBER" out/HayDocTruyen-Windows.zip out/man-hinh.png \
             --target "$GITHUB_SHA" --title "HayDocTruyen $V cho Windows" --latest=false --prerelease \
             --notes "Giải nén rồi mở HayDocTruyen.exe. SHA-256: $(sha256sum out/HayDocTruyen-Windows.zip | cut -d' ' -f1)"
+
+  thu:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.5
+          channel: stable
+          cache: true
+      - name: Chạy thử trên cửa sổ Windows thật
+        run: |
+          flutter pub add 'dev:integration_test:{"sdk":"flutter"}'
+          mkdir -p integration_test && cp tool/windows/thu_windows_test.dart integration_test/
+          flutter test -d windows integration_test/thu_windows_test.dart

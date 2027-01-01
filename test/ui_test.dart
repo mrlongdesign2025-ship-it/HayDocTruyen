@@ -149,6 +149,27 @@ void main() {
       await t.tap(find.text('Giữ lại'));
       await wait();
       expect(find.bySemanticsLabel(RegExp('^Kiếm Lai')), findsOneWidget);
+      // Thông tin truyện có link nguồn và số chương để đối chiếu.
+      final kiem = (await t.runAsync(() => s.db.books()))!.firstWhere((b) => b.title == 'Kiếm Lai');
+      await t.runAsync(() => s.db.setChecked(kiem.id, 1250, 'Chương 1250: Trở về'));
+      await t.tap(find.bySemanticsLabel(RegExp('^Kiếm Lai')).first);
+      await wait();
+      await t.ensureVisible(find.text('Đổi link'));
+      await wait();
+      expect(find.text('https://a.vn/kiem-lai/'), findsOneWidget);
+      expect(find.textContaining('Trang nguồn: 1250 chương. Trong máy: 0/1 chương.'), findsOneWidget);
+      await shot('link-nguon');
+      await t.tap(find.text('Đổi link'));
+      await wait();
+      await t.enterText(find.byType(TextField).last, 'khong phai link');
+      await t.tap(find.text('Lưu và kiểm tra'));
+      await wait();
+      expect(find.textContaining('Link phải bắt đầu bằng'), findsOneWidget);
+      await t.pump(const Duration(seconds: 6));
+      await wait();
+      await t.ensureVisible(find.byTooltip('Quay lại'));
+      await t.tap(find.byTooltip('Quay lại'));
+      await wait();
       await t.longPress(find.bySemanticsLabel(RegExp('^Kiếm Lai')).first);
       await wait();
       await t.tap(find.text('Xoá truyện'));

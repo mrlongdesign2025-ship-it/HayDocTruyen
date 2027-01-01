@@ -251,6 +251,32 @@ void main() {
     await full(await add(), s);
   });
 
+  // Theo cấu trúc thật của uukanshu.cc: một trang liệt kê hết, xen lẫn thông báo và tên gõ sai.
+  test('kiểu uukanshu: tên gõ sai, thông báo, lời kết đều được nhận và cập nhật', () async {
+    const odd = {3: '的3章 龍女附體', 7: '第7 惡人族', 9: '8章 雙重對決', 12: '第三個狂戰神', 15: '午夜，寫在夜深人靜時！', 18: '返回地球', 21: '第二行零一章 自創', 30: '完本感言'};
+    final s = story(30, name: (i) => odd[i] ?? '第$i章 地獄靈芝');
+    String toc(int n) =>
+        '<meta property="og:novel:latest_chapter_name" content="${s[n - 1].$2}"><meta property="og:novel:latest_chapter_url" content="$root${s[n - 1].$1}">'
+        '<ol class="breadcrumb"><li><a href="/">首頁</a></li></ol><div class="bookinfo"><h1>傲世丹神</h1><p>最新章節：<a class="bookchapter" href="${s[n - 1].$1}">${s[n - 1].$2}</a></p>'
+        '<a href="#tuijian">直達底部</a></div><dl class="chapterlist"><h2>《傲世丹神》全部章節目錄</h2><div>${s.take(n).map((c) => a(c.$1, c.$2)).join()}</div></dl>';
+    site['/book/12/'] = toc(20);
+    site[s[19].$1] = chapter(s[19].$2, toc: '/book/12/');
+    final id = await add();
+    await full(id, s.take(20).toList());
+    site['/book/12/'] = toc(30);
+    final r = await svc.refresh((await db.book(id))!);
+    expect([r.added, r.filled, r.listed], [10, 0, 30]);
+    expect(r.message(), 'Đã thêm 10 chương mới.');
+    await full(id, s);
+    expect((await svc.refresh((await db.book(id))!)).message(), 'Đã đủ: trang nguồn có 30 chương, trong máy có 30. Mới nhất: 完本感言.');
+  });
+
+  test('bỏ câu quảng cáo chèn cuối đoạn, giữ câu truyện', () {
+    final c = Extractor.chapter('<h1>第1章 風起</h1><div id="content">$body大雨即將來臨。本書最新免費章節請訪問。<br>$body</div>', 'https://a.cn/book/12/1.html');
+    expect(c.text, contains('大雨即將來臨。'));
+    expect(c.text, isNot(contains('訪問')));
+  });
+
   test('không nhặt link lạ: truyện khác, xếp hạng, tải xuống', () {
     final n = Extractor.novel(
       '<h1>青云剑</h1><a href="/book/12/txt.html">TXT下载</a><a href="/book/12/">青云剑</a><ul>${[for (var i = 1; i <= 8; i++) a('/book/12/$i.html', '第$i章 风')].join()}</ul>'

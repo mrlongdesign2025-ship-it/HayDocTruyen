@@ -141,7 +141,7 @@ void main() {
       await wait();
       await t.longPress(find.bySemanticsLabel(RegExp('^Kiếm Lai')).first);
       await wait();
-      expect(find.text('Tải tiếp từ chương 1 tới hết'), findsOneWidget);
+      expect(find.text('So với trang nguồn, tải mọi chương còn thiếu'), findsOneWidget);
       expect(find.text('Còn 1 chương chưa tải'), findsOneWidget);
       await shot('nhan-giu');
       await t.tap(find.text('Xoá truyện'));

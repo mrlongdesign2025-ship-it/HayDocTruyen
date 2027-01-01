@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/db.dart';
 import '../models.dart';
+import 'chapter_list.dart';
 import 'extractor.dart';
 import 'page_fetcher.dart';
 
@@ -84,16 +85,18 @@ class NovelService extends ChangeNotifier {
   }) async {
     final first = html != null ? Extractor.novel(html, url) : await _novel(url);
     var toc = first;
-    if (first.fullToc != null) {
+    final visited = {Extractor.urlKey(url)};
+    for (var hop = 0, at = first; hop < 2 && at.fullToc != null && visited.add(Extractor.urlKey(at.fullToc!)); hop++) {
       try {
-        final n = await _novel(first.fullToc!);
-        if (n.chapters.length > first.chapters.length) toc = n;
+        at = await _novel(at.fullToc!);
+        if (at.chapters.length > toc.chapters.length) toc = at;
       } on FetchException {
-        // Không mở được mục lục đầy đủ thì dùng phần đang có.
+        break; // không mở được mục lục đầy đủ thì dùng phần đang có
       }
+      if (toc.chapters.length > 1) break;
     }
     if (toc.chapters.isEmpty) return first;
-    final lists = [first.chapters, if (toc != first) toc.chapters];
+    final lists = <List<ChapterRef>>[];
     final queue = [...toc.morePages];
     final seen = {Extractor.urlKey(url), Extractor.urlKey(toc.sourceUrl), ...queue.map(Extractor.urlKey)};
     var top = queue.fold(1, (m, u) => max(m, Extractor.pageNumber(u) ?? 1));
@@ -114,7 +117,11 @@ class NovelService extends ChangeNotifier {
       ]);
       for (final n in pages) {
         empty = n == null || n.chapters.isEmpty ? empty + 1 : 0;
-        if (n == null) continue;
+        if (n == null) {
+          lists.add(const []);
+          continue;
+        }
+        if (lists.length == toc.tocIndex) lists.add(toc.chapters);
         lists.add(n.chapters);
         // Thanh phân trang kiểu "1 2 3 …" chỉ lộ thêm trang khi đi tới cuối.
         for (final u in n.morePages) {
@@ -125,7 +132,11 @@ class NovelService extends ChangeNotifier {
       }
       top = queue.fold(top, (m, u) => max(m, Extractor.pageNumber(u) ?? 1));
     }
-    return first.copyWith(chapters: Extractor.mergeChapters(lists));
+    if (lists.length <= toc.tocIndex) lists.add(toc.chapters);
+    // Trang giới thiệu chỉ liệt kê vài chương: lấy những chương mục lục đầy đủ không có.
+    if (toc != first) lists.add([for (final c in first.chapters) ChapterRef(c.title, c.url, side: true)]);
+    final all = Extractor.mergeChapters(lists);
+    return first.copyWith(chapters: all, listed: all.length, latest: first.latest ?? toc.latest);
   }
 
   // Bóc tách chạy ngoài luồng giao diện để cuộn không bị giật khi tải nhanh.
@@ -150,6 +161,7 @@ class NovelService extends ChangeNotifier {
 
   Future<int> addNovel(NovelInfo n) async {
     final id = await db.upsertWebNovel(n);
+    if (n.listed > 0) await db.setChecked(id, n.listed, n.latest ?? n.chapters.lastOrNull?.title);
     await _saveCover(id, n);
     notifyListeners();
     return id;
@@ -293,30 +305,89 @@ class NovelService extends ChangeNotifier {
     return id;
   }
 
-  /// Kiểm tra chương mới rồi tải tiếp từ chương cuối đang có.
-  /// Trả về số chương mới thêm vào truyện.
-  Future<int> refresh(Book b) async {
+  /// So mục lục trên trang nguồn với máy: thêm chương còn thiếu ở mọi vị trí, rồi tải
+  /// hết các chương chưa có nội dung và dò tiếp sau chương cuối.
+  Future<UpdateResult> refresh(Book b) async {
     final src = b.sourceUrl;
-    if (src == null) return 0;
-    if (running(b.id)) {
-      await _tasks[b.id];
-      return 0;
-    }
+    if (src == null) return UpdateResult(have: b.downloaded, total: b.total);
+    if (running(b.id)) await _tasks[b.id];
+    final before = await db.book(b.id) ?? b;
     await db.setJob(b.id, untilEnd: true);
-    final rows = await db.chapters(b.id);
-    final known = {for (final r in rows) if (r.url != null) Extractor.urlKey(r.url!)};
-    if (rows.isEmpty || Extractor.urlKey(rows.first.url ?? '') != Extractor.urlKey(src)) {
-      final n = await analyze(src);
+    String? trouble;
+    NovelInfo? n;
+    try {
+      n = await _readToc(b, src);
+    } on FetchException catch (e) {
+      trouble = 'Không mở được mục lục: ${e.message}.'; // vẫn tải nốt phần đã biết
+    }
+    if (n != null && n.chapters.isNotEmpty) {
       if (b.coverPath == null) await _saveCover(b.id, n);
-      // Chỉ lấy chương sau chương mới nhất đang có, để không chèn lẫn các chương
-      // đầu mà người dùng đã chọn bỏ qua khi tải.
-      final last = n.chapters.lastIndexWhere((c) => known.contains(Extractor.urlKey(c.url)));
-      // Không nhận ra chương nào là trang đã đổi địa chỉ: chỉ lần theo nút chương sau.
-      if (last >= 0 || rows.isEmpty) await db.upsertWebNovel(n.copyWith(chapters: n.chapters.sublist(last + 1)));
+      if (await db.mergeToc(b.id, n.chapters) == null) {
+        trouble = 'Mục lục ở link nguồn không khớp với truyện trong máy.';
+        n = null;
+      } else {
+        await db.setChecked(b.id, n.chapters.length, n.latest ?? n.chapters.last.title);
+      }
+    } else if (n != null) {
+      trouble = 'Không thấy danh sách chương ở link nguồn.';
+      n = null;
     }
     notifyListeners();
     await download(b.id);
-    return ((await db.book(b.id))?.total ?? b.total) - b.total;
+    final now = await db.book(b.id) ?? before;
+    final added = now.total - before.total;
+    return UpdateResult(
+      added: added,
+      filled: max(0, now.downloaded - before.downloaded - added),
+      have: now.downloaded,
+      total: now.total,
+      listed: n?.chapters.length ?? 0,
+      latest: n == null ? null : n.latest ?? n.chapters.last.title,
+      trouble: trouble,
+    );
+  }
+
+  /// Mục lục của truyện; truyện thêm từ một chương thì đi theo nút "về mục lục".
+  Future<NovelInfo?> _readToc(Book b, String src) async {
+    final first = (await db.chapters(b.id)).firstOrNull;
+    if (first == null || Extractor.urlKey(first.url ?? '') != Extractor.urlKey(src)) return analyze(src);
+    final page = await fetcher.html(src);
+    final toc = await Isolate.run(() => Extractor.tocLink(page, src));
+    return toc == null ? null : analyze(toc);
+  }
+
+  /// Đổi link nguồn khi trang web chuyển địa chỉ.
+  Future<void> setSource(Book b, String url) async {
+    await db.setSource(b.id, url);
+    notifyListeners();
+  }
+}
+
+/// Kết quả một lần cập nhật truyện.
+class UpdateResult {
+  const UpdateResult({this.added = 0, this.filled = 0, this.have = 0, this.total = 0, this.listed = 0, this.latest, this.trouble});
+
+  /// Chương mới thêm vào truyện; chương đã có trong danh sách mà giờ mới tải được.
+  final int added, filled;
+  final int have, total;
+
+  /// Số chương và chương mới nhất trên trang nguồn; 0 nếu không đọc được mục lục.
+  final int listed;
+  final String? latest;
+  final String? trouble;
+
+  /// Câu báo cho người dùng. [error]: lý do lượt tải phải dừng, nếu có.
+  String message({String? error, String Function(String)? translate}) {
+    final left = total - have;
+    return [
+      if (added > 0) 'Đã thêm $added chương mới.',
+      if (filled > 0) 'Đã tải nốt $filled chương còn thiếu.',
+      if (left > 0) 'Còn $left chương chưa tải được.',
+      if (left > 0 && error != null || added + filled == 0 && left == 0 && error != null) error,
+      ?trouble,
+      if (added + filled == 0 && left == 0 && trouble == null && error == null)
+        listed > 0 ? 'Đã đủ: trang nguồn có $listed chương, trong máy có $have.${latest == null ? '' : ' Mới nhất: ${translate?.call(latest!) ?? latest}.'}' : 'Chưa thấy chương nào sau chương cuối.',
+    ].join(' ');
   }
 }
 
@@ -397,13 +468,22 @@ class _Crawl {
   /// Mục lục nhảy số (100 rồi tới 990): lần theo nút "chương sau" để lấp chỗ thiếu.
   Future<bool?> _gaps() async {
     final rows = await db.chapters(book.id);
+    final known = {for (final r in rows) if (r.url != null) Extractor.urlKey(r.url!)};
+    var odd = 0;
     for (var i = 0; i + 1 < rows.length; i++) {
       final a = rows[i], b = rows[i + 1];
       if (a.url == null || b.url == null || !a.hasContent) continue;
       final na = Extractor.chapterNumber(a.title, a.url!), nb = Extractor.chapterNumber(b.title, b.url!);
-      if (na == null || nb == null || nb <= na + 1) continue;
-      final end = await _follow(a.id, before: nb);
+      final jump = na != null && nb != null && nb > na + 1;
+      // Chương không đánh số: nút "chương sau" trỏ tới một chương chưa có trong máy.
+      final next = a.nextUrl;
+      final hole = (na == null || nb == null) && next != null && odd < 3 && !known.contains(Extractor.urlKey(next));
+      if (!jump && !hole) continue;
+      final had = s.done;
+      final end = await _follow(a.id, before: jump ? nb : null, until: b);
       if (end != null) return end;
+      // Trang dùng hai kiểu địa chỉ cho một chương: thôi dò kiểu này.
+      if (hole && s.done == had) odd++;
     }
     return null;
   }
@@ -416,8 +496,12 @@ class _Crawl {
     return _follow(last.id);
   }
 
-  Future<bool?> _follow(int chapterId, {double? before}) async {
+  /// Lần theo nút chương sau, chèn chương mới ngay sau [chapterId], tới khi gặp chương đã có.
+  Future<bool?> _follow(int chapterId, {double? before, ChapterRow? until}) async {
     final rows = await db.chapters(book.id);
+    // Cùng một chương có khi mở được bằng hai địa chỉ: so cả tên đầy đủ.
+    final names = {for (final r in rows) if (_fullName(r.title)) ChapterNames.key(r.title)};
+    final stop = until == null ? null : ChapterNames.key(until.title);
     final known = {for (final r in rows) if (r.url != null) Extractor.urlKey(r.url!)};
     var at = rows.firstWhere((r) => r.id == chapterId);
     // Địa chỉ đánh số đều thì mở trước vài chương; nút "chương sau" vẫn là thứ quyết định.
@@ -449,6 +533,8 @@ class _Crawl {
         if (r == null || miss != null) return await _missed(miss!, r?.title ?? 'Chương sau ${at.title}', hard: true);
         got = r;
       }
+      final name = ChapterNames.key(got.title);
+      if (name == stop || names.contains(name)) return null;
       final n = Extractor.chapterNumber(got.title, next);
       if (before != null && n != null && (n >= before || (number != null && n <= number))) return null;
       final row = await db.insertChapter(book.id, got.title, next, got.text, after: at.idx, nextUrl: got.nextUrl);
@@ -469,6 +555,9 @@ class _Crawl {
     }
     return true;
   }
+
+  /// Tên có cả số lẫn chữ: "第三章" trơ trọi thì mỗi quyển đều có một chương như vậy.
+  static bool _fullName(String t) => ChapterNames.number(t) != null && ChapterNames.key(t).length >= 5 && RegExp(r'[章回节節话話:：\d]\s*[^\s\d].*$').hasMatch(t);
 
   Future<ChapterContent?> _peek(String url) async {
     try {

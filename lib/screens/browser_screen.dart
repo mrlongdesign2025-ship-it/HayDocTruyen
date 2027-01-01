@@ -15,6 +15,7 @@ import '../services/browser_logic.dart';
 import '../services/file_import.dart';
 import '../services/page_fetcher.dart';
 import '../services/settings.dart';
+import '../services/web_env.dart';
 import '../services/web_translation.dart';
 import '../translate/claude_translator.dart';
 import '../translate/quick_translator.dart';
@@ -514,6 +515,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Widget _page() => Stack(
     children: [
       InAppWebView(
+        webViewEnvironment: webEnvironment,
         initialSettings: _settings(_guard),
         initialUserScripts: UnmodifiableListView([
           UserScript(source: adGuardScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, forMainFrameOnly: false),

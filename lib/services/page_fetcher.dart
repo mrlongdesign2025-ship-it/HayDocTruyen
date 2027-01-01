@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:io' show IOException;
 import 'dart:typed_data';
 
-
 import 'package:charset/charset.dart' show gbk;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -12,6 +11,7 @@ import 'package:http/http.dart' as http;
 
 import 'ad_block.dart';
 import 'ad_web.dart';
+import 'web_env.dart';
 
 /// Vì sao không tải được: quyết định nên chờ, bỏ qua hay báo lỗi.
 enum FetchFailure { network, busy, gone, other }
@@ -181,7 +181,7 @@ class PageFetcher {
   }
 
   static Future<String> webViewCookies(Uri url) async {
-    final c = await CookieManager.instance().getCookies(url: WebUri.uri(url));
+    final c = await CookieManager.instance(webViewEnvironment: webEnvironment).getCookies(url: WebUri.uri(url));
     return c.map((e) => '${e.name}=${e.value}').join('; ');
   }
 
@@ -190,6 +190,7 @@ class PageFetcher {
     final ads = await AdBlock.load();
     final page = Uri.parse(url).host;
     final view = HeadlessInAppWebView(
+      webViewEnvironment: webEnvironment,
       initialUrlRequest: URLRequest(url: WebUri(url)),
       initialSettings: InAppWebViewSettings(
         userAgent: mobileUserAgent,

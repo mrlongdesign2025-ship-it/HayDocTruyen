@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../models.dart';
+import '../services/chapter_list.dart';
 import '../services/extractor.dart';
 import '../translate/quick_translator.dart';
 
@@ -19,12 +20,13 @@ class LibraryDb {
     final db = await (factory ?? databaseFactory).openDatabase(
       p.join(dir, 'library.db'),
       options: OpenDatabaseOptions(
-        version: 4,
+        version: 5,
         onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
         onUpgrade: (d, from, _) async {
           if (from < 2) await _v2(d);
           if (from < 3) await _v3(d);
           if (from < 4) await _v4(d);
+          if (from < 5) await _v5(d);
         },
         onCreate: (d, _) async {
           await d.execute(
@@ -48,6 +50,7 @@ class LibraryDb {
           await _v2(d);
           await _v3(d);
           await _v4(d);
+          await _v5(d);
         },
       ),
     );
@@ -92,6 +95,19 @@ class LibraryDb {
     }
   }
 
+  /// Lần kiểm tra gần nhất: trang nguồn có bao nhiêu chương, chương mới nhất là gì.
+  static Future<void> _v5(Database d) async {
+    for (final c in ['listed INTEGER NOT NULL DEFAULT 0', 'latest TEXT', 'checked_at INTEGER NOT NULL DEFAULT 0']) {
+      await d.execute('ALTER TABLE books ADD COLUMN $c');
+    }
+  }
+
+  Future<void> setChecked(int id, int listed, String? latest) =>
+      _db.update('books', {'listed': listed, 'latest': latest, 'checked_at': _now}, where: 'id=?', whereArgs: [id]);
+
+  /// Đổi địa chỉ trang nguồn khi web chuyển nhà.
+  Future<void> setSource(int id, String url) => _db.update('books', {'source_url': url, 'listed': 0, 'latest': null, 'checked_at': 0}, where: 'id=?', whereArgs: [id]);
+
   Future<void> close() => _db.close();
   int get _now => DateTime.now().millisecondsSinceEpoch;
 
@@ -117,48 +133,58 @@ class LibraryDb {
       where: 'source_url=?',
       whereArgs: [n.sourceUrl],
     );
-    int id;
-    var known = <String>{};
-    var next = 0;
-    if (found.isEmpty) {
-      id = await t.insert('books', {
-        'title': n.title,
-        'author': n.author,
-        'description': n.description,
-        'source_url': n.sourceUrl,
-        'genres': n.genres.join('|'),
-        'tagged': 1,
-        'until_end': n.untilEnd ? 1 : 0,
-        ..._lang('${n.title} ${n.chapters.take(20).map((c) => c.title).join(' ')}'),
-        'touched_at': _now,
-      });
-    } else {
-      id = found.first['id'] as int;
+    if (found.isNotEmpty) {
+      final id = found.first['id'] as int;
       if (n.genres.isNotEmpty) await t.update('books', {'genres': n.genres.join('|'), 'tagged': 1}, where: 'id=? AND own_genres=0', whereArgs: [id]);
-      final rows = await t.query(
-        'chapters',
-        columns: ['idx', 'url'],
-        where: 'book_id=?',
-        whereArgs: [id],
-      );
-      for (final r in rows) {
-        known.add(Extractor.urlKey('${r['url']}'));
-        if ((r['idx'] as int) >= next) next = (r['idx'] as int) + 1;
-      }
+      await _merge(t, id, n.chapters, keepStart: false);
+      return id;
     }
-    final b = t.batch();
-    for (final c in n.chapters) {
-      if (!known.add(Extractor.urlKey(c.url))) continue;
-      b.insert('chapters', {
-        'book_id': id,
-        'idx': next++,
-        'title': c.title,
-        'url': c.url,
-      });
-    }
-    await b.commit(noResult: true);
+    final id = await t.insert('books', {
+      'title': n.title,
+      'author': n.author,
+      'description': n.description,
+      'source_url': n.sourceUrl,
+      'genres': n.genres.join('|'),
+      'tagged': 1,
+      'until_end': n.untilEnd ? 1 : 0,
+      ..._lang('${n.title} ${n.chapters.take(20).map((c) => c.title).join(' ')}'),
+      'touched_at': _now,
+    });
+    await _merge(t, id, n.chapters, keepStart: false);
     return id;
   });
+
+  /// Ghép mục lục mới vào truyện: thêm chương thiếu ở mọi vị trí, sửa thứ tự, cập
+  /// nhật địa chỉ đã đổi. Trả về số chương thêm; null nếu mục lục không khớp truyện.
+  Future<int?> mergeToc(int id, List<ChapterRef> toc) => _db.transaction((t) => _merge(t, id, toc, keepStart: true));
+
+  static Future<int?> _merge(Transaction t, int id, List<ChapterRef> toc, {required bool keepStart}) async {
+    final rows = _rows(await t.rawQuery(_chapterSelect(''), [id]));
+    final seen = <String>{};
+    final m = TocMerge.of(rows, [for (final c in toc) if (seen.add(Extractor.urlKey(c.url))) c], urlKey: Extractor.urlKey, keepStart: keepStart);
+    if (!m.matched) return null;
+    final reading = (await t.query('books', columns: ['last_chapter'], where: 'id=?', whereArgs: [id])).first['last_chapter'] as int;
+    final b = t.batch();
+    var moved = false;
+    for (final (i, (row, _)) in m.order.indexed) {
+      if (row != null && row.idx != i) moved = true;
+    }
+    // Đi vòng qua số âm để không đụng ràng buộc thứ tự duy nhất.
+    if (moved) b.rawUpdate('UPDATE chapters SET idx=-idx-1 WHERE book_id=?', [id]);
+    for (final (i, (row, ref)) in m.order.indexed) {
+      if (row == null) {
+        b.insert('chapters', {'book_id': id, 'idx': i, 'title': ref!.title, 'url': ref.url});
+        continue;
+      }
+      final url = ref != null && Extractor.urlKey(row.url ?? '') != Extractor.urlKey(ref.url) ? ref.url : null;
+      if (moved || url != null) {
+        b.update('chapters', {'idx': i, if (url != null) ...{'url': url, 'next_url': null}}, where: 'id=?', whereArgs: [row.id]);
+      }
+      if (row.idx == reading && i != reading) b.update('books', {'last_chapter': i}, where: 'id=?', whereArgs: [id]);
+    }
+    await b.commit(noResult: true);
+    return m.added;
+  }
 
   static Map<String, Object> _lang(String sample) => QuickTranslator.looksChinese(sample)
       ? {'lang': 'zh', 'mode': ReadMode.quick.name}
@@ -301,24 +327,13 @@ class LibraryDb {
     await _dropCovers(id);
   }
 
-  Future<List<ChapterRow>> chapters(int bookId, {bool missing = false}) async =>
-      (await _db.rawQuery(
-            '''SELECT id, idx, title, url, next_url, content IS NOT NULL AS ok
-            FROM chapters WHERE book_id=? ${missing ? 'AND content IS NULL' : ''}
-            ORDER BY idx''',
-            [bookId],
-          ))
-          .map(
-            (r) => ChapterRow(
-              r['id'] as int,
-              r['idx'] as int,
-              r['title'] as String,
-              r['url'] as String?,
-              r['ok'] == 1,
-              r['next_url'] as String?,
-            ),
-          )
-          .toList();
+  static String _chapterSelect(String where) => 'SELECT id, idx, title, url, next_url, content IS NOT NULL AS ok FROM chapters WHERE book_id=? $where ORDER BY idx';
+
+  static List<ChapterRow> _rows(List<Map<String, Object?>> r) => [
+    for (final x in r) ChapterRow(x['id'] as int, x['idx'] as int, x['title'] as String, x['url'] as String?, x['ok'] == 1, x['next_url'] as String?),
+  ];
+
+  Future<List<ChapterRow>> chapters(int bookId, {bool missing = false}) async => _rows(await _db.rawQuery(_chapterSelect(missing ? 'AND content IS NULL' : ''), [bookId]));
 
   Future<String?> content(int chapterId) async {
     final r = await _db.query(

@@ -6,18 +6,13 @@ import 'package:html/parser.dart' as hp;
 
 import '../models.dart';
 import '../translate/quick_translator.dart';
+import 'ad_block.dart' show siteOf;
+import 'chapter_list.dart';
 import 'genres.dart';
 import 'text_cleaner.dart';
 
 /// Bóc tách truyện từ HTML. Thuần Dart, không phụ thuộc mạng hay WebView.
 class Extractor {
-  static final _chapText = RegExp(
-    r'^\W*(?:(?:quyển|tập|vol(?:ume)?\.?)\s*[\divx]+\s*[-–:,.]?\s*)?'
-    r'(?:chương|chuong|chapter|chap|ch\.|hồi|tiết)\s*(\d+(?:[.,]\d+)?)'
-    r'|^\W*第\s*([\d零〇一二两三四五六七八九十百千万]+)\s*[章回节]',
-    caseSensitive: false,
-    unicode: true,
-  );
   static final _chapHref = RegExp(
     r'(?:chuong|chapter|chap|hoi)[-_/]?(\d+(?:[-_.]\d+)?)',
     caseSensitive: false,
@@ -34,13 +29,22 @@ class Extractor {
     caseSensitive: false,
   );
   static final _nextText = RegExp(
-    r'^\W*(?:(?:đọc\s*)?chương\s*(?:sau|tiếp(?:\s*theo)?|kế(?:\s*tiếp)?|tới)|(?:trang\s*)?tiếp(?:\s*theo)?|sau|'
-    r'next(?:\s*chap(?:ter)?)?|下一[章节節话話回]|下[章节節]|[后後]一章)\W*$',
+    r'^[^\p{L}\p{N}]*(?:(?:đọc\s*)?chương\s*(?:sau|tiếp(?:\s*theo)?|kế(?:\s*tiếp)?|tới)|(?:trang\s*)?tiếp(?:\s*theo)?|sau|'
+    r'next(?:\s*chap(?:ter)?)?|下一?[章节節话話回篇]|[后後]一章)(?:[^\p{L}\p{N}]*|\s*[:：].{0,60})$',
     caseSensitive: false,
     unicode: true,
   );
   static final _nextPart = RegExp(
-    r'^\W*(?:下一[页頁]|下[页頁]|trang\s*(?:sau|tiếp)|next\s*page)\W*$',
+    r'^[^\p{L}\p{N}]*(?:下一?[页頁]|trang\s*(?:sau|tiếp)|next\s*page)[^\p{L}\p{N}]*$',
+    caseSensitive: false,
+    unicode: true,
+  );
+  static final _lastPage = RegExp(r'^[^\p{L}\p{N}]*(?:尾[页頁]|末[页頁]|最[后後]一?[页頁]|trang cuối|cuối|last)[^\p{L}\p{N}]*$', caseSensitive: false, unicode: true);
+
+  /// Chữ điều hướng, không bao giờ là tên chương.
+  static final _navText = RegExp(
+    r'^[^\p{L}\p{N}]{0,3}(?:(?:开始|開始|在线|在線|点击|點擊|立即|马上|继续|免费|全文)?(?:阅读|閱讀)(?:全文|本书)?|返回.*|[上下]一?[章页頁节節话話].*|首页|首頁|尾页|末页|目录|目錄|(?:查看|点击|全部|完整|所有|更多|展开|显示).{0,6}(?:章节|章節|目录|目錄).*|'
+    r'加入.*|收藏.*|推荐.*|投.{0,2}票|投.*票|.*下[载載].*|txt.*|报错.*|举报.*|登录|注册|书架|書架|评论.*|最新章节|直达.*|倒序.*|正序.*|排序|更多.*|换源.*|[<>«»\s]+|đọc.*|xem.*)[^\p{L}\p{N}]{0,3}$',
     caseSensitive: false,
     unicode: true,
   );
@@ -87,13 +91,14 @@ class Extractor {
 
   /// Link dẫn tới mục lục đầy đủ khi trang giới thiệu chỉ liệt kê vài chương.
   static final _fullToc = RegExp(
-    r'^\W*(?:(?:xem\s*)?(?:tất cả|toàn bộ|đầy đủ|thêm)\s*(?:các\s*|danh sách\s*)?chương|(?:xem\s*)?danh sách chương|(?:xem\s*)?mục lục(?:\s*đầy đủ)?|'
-    r'(?:查看|点击|點擊)?(?:全部|完整|所有|更多)(?:章节|章節|目录|目錄)(?:列表)?|(?:查看|章节|章節)(?:目录|目錄|列表)|目录|目錄)\W*$',
+    r'^[^\p{L}\p{N}]*(?:(?:xem\s*)?(?:tất cả|toàn bộ|đầy đủ|thêm)\s*(?:các\s*|danh sách\s*)?chương|(?:xem\s*)?danh sách chương|(?:xem\s*)?mục lục(?:\s*đầy đủ)?)[^\p{L}\p{N}]*$|'
+    r'^[\s>»《》【】\[\]·|-]*(?:点击|點擊)?(?:查看|显示|顯示|展开|展開|浏览|瀏覽|进入|進入|返回|回)?(?:本书|本書|小说|小說|书籍|書籍)?(?:全部|完整|所有|更多|全)?(?:章节|章節|目录|目錄|书目)(?:目录|目錄|列表|大全)?\s*(?:[（(]\s*(?:共\s*)?\d+\s*章?\s*[)）])?[\s>»《》【】\[\]·|.…-]*$',
     caseSensitive: false,
     unicode: true,
   );
+  static final _readNow = RegExp(r'^[^\p{L}\p{N}]{0,3}(?:(?:开始|開始|在线|在線|点击|點擊|立即|马上|免费)(?:阅读|閱讀)|(?:全文)?(?:阅读|閱讀)(?:全文)?)[^\p{L}\p{N}]{0,3}$', unicode: true);
 
-  static bool isChapterLabel(String s) => _chapText.hasMatch(s);
+  static bool isChapterLabel(String s) => ChapterNames.likely(s);
   static String _norm(String s) =>
       s.replaceAll(RegExp(r'[\s\u00a0\u200b\ufeff]+'), ' ').trim();
 
@@ -113,6 +118,9 @@ class Extractor {
   static Uri _base(Document d, Uri page) =>
       _resolve(page, d.querySelector('base[href]')?.attributes['href']) ?? page;
 
+  /// Cùng một web, kể cả khi chương nằm ở tên miền con khác.
+  static bool _sameSite(Uri a, Uri b) => _host(a) == _host(b) || siteOf(a.host) == siteOf(b.host) && a.host.contains(RegExp('[a-z]'));
+
   static String _host(Uri u) => u.host.replaceFirst(RegExp(r'^(www|m)\.'), '');
 
   static String? _meta(Document d, String key) {
@@ -129,6 +137,8 @@ class Extractor {
     final doc = hp.parse(html);
     final page = Uri.parse(pageUrl).removeFragment();
     final base = _base(doc, page);
+    final links = _chapterLinks(doc, base, page);
+    final (pages, at) = _tocPages(doc, base, page);
 
     return NovelInfo(
       title: _novelTitle(doc),
@@ -137,10 +147,25 @@ class Extractor {
       description: _description(doc),
       coverUrl: _cover(doc, base),
       sourceUrl: page.toString(),
-      chapters: _chapterLinks(doc, base, page),
-      morePages: _tocPages(doc, base, page),
-      fullToc: _fullTocUrl(doc, base, page),
+      chapters: _withLatest(doc, base, page, links),
+      morePages: pages,
+      tocIndex: at,
+      fullToc: _fullTocUrl(doc, base, page, links.isEmpty),
+      latest: _latestName(doc),
     );
+  }
+
+  /// Trang Trung thường ghi chương mới nhất trong thẻ meta (nhiều trang gõ nhầm "lastest").
+  static String? _latestName(Document d) => _meta(d, 'og:novel:latest_chapter_name') ?? _meta(d, 'og:novel:lastest_chapter_name');
+
+  static List<ChapterRef> _withLatest(Document d, Uri base, Uri page, List<ChapterRef> links) {
+    final u = _resolve(base, _meta(d, 'og:novel:latest_chapter_url') ?? _meta(d, 'og:novel:lastest_chapter_url'));
+    final name = _latestName(d);
+    if (links.isEmpty || u == null || name == null || !_sameSite(u, page)) return links;
+    final k = urlKey('$u');
+    // Chỉ nhận khi cùng kiểu địa chỉ với các chương khác, kẻo thêm một địa chỉ khác của chương đã có.
+    if (links.any((c) => urlKey(c.url) == k || ChapterNames.key(c.title) == ChapterNames.key(name)) || _dir(u) != _dir(Uri.parse(links.last.url))) return links;
+    return [...links, ChapterRef(name, '$u', side: true)];
   }
 
   static final _notCover = RegExp(r'logo|favicon|banner|avatar|qr|no[-_]?(cover|image|img)|default|placeholder|loading|blank|\.svg', caseSensitive: false);
@@ -316,111 +341,159 @@ class Extractor {
   }
 
   static double? _number(String text, Uri url) {
-    final hit = _chapText.firstMatch(text);
-    final m = hit?.group(1);
-    if (m != null) return double.tryParse(m.replaceAll(',', '.'));
-    final zh = hit?.group(2);
-    if (zh != null) return QuickTranslator.parseNumber(zh)?.toDouble();
-    final h = _chapHref.allMatches(url.toString()).lastOrNull?.group(1);
-    return h == null
-        ? null
-        : double.tryParse(h.replaceAll(RegExp('[-_]'), '.'));
+    final n = ChapterNames.number(text);
+    // Trang Trung: số trong địa chỉ thường là mã truyện hay mã chương, không phải số thứ tự.
+    if (n != null || text.runes.any(QuickTranslator.isHan)) return n;
+    return _hrefNumber(url.toString());
   }
 
-  static final _indexPage = RegExp(r'^(?:index|all|ml|mulu|list|dir)(?:_\d+)?(?:\.\w+)?$');
+  /// Chỗ ghi số chương trong địa chỉ: .../chuong-12-ten-chuong. Bỏ qua /chapter/{mã truyện}/{mã chương}.
+  static Match? _hrefMatch(String href) {
+    final m = _chapHref.allMatches(href).lastOrNull;
+    return m == null || RegExp(r'^(?:[^/\d]|-)[^/]*/?$|^/?$').hasMatch(href.substring(m.end)) ? m : null;
+  }
+
+  static double? _hrefNumber(String href) {
+    final h = _hrefMatch(href)?.group(1);
+    return h == null ? null : double.tryParse(h.replaceAll(RegExp('[-_]'), '.'));
+  }
+
+  static final _indexPage = RegExp(r'^(?:index|all|ml|mulu|list|dir|catalog(?:ue)?|chapters?|menu|toc|txt|down(?:load)?|end|last(?:chapter)?)(?:_\d+)?(?:\.\w+)?$', caseSensitive: false);
+
+  static String _path(Uri u) => u.path.replaceFirst(RegExp(r'/+$'), '');
+
+  /// Thư mục chứa trang; địa chỉ dạng ?bid=7&cid=12 thì gộp theo tên tham số.
+  static String _dir(Uri u) {
+    final p = _path(u);
+    if (u.hasQuery && RegExp(r'\d').hasMatch(u.query)) return '${u.origin}$p?${(u.queryParametersAll.keys.toList()..sort()).join('&')}';
+    return '${u.origin}${p.substring(0, p.lastIndexOf('/') + 1)}';
+  }
+
+  static String _name(Uri u) => u.hasQuery && RegExp(r'\d').hasMatch(u.query) ? u.query : _path(u).split('/').last;
+  static String _ext(Uri u) => RegExp(r'\.\w+$').firstMatch(_path(u))?[0] ?? (u.path.endsWith('/') ? '/' : '');
+
+  static final _latestHead = RegExp(r'最新|最近|更新|mới|latest|recent', caseSensitive: false);
+  static final _mainHead = RegExp(r'正文|目录|目錄|全部|所有|列表|danh sách|mục lục|tất cả', caseSensitive: false);
 
   static List<ChapterRef> _chapterLinks(Document doc, Uri base, Uri page) {
-    final groups = <String, Map<String, String>>{};
-    for (final a in doc.querySelectorAll('a[href]')) {
-      final u = _resolve(base, a.attributes['href']);
-      if (u == null || _host(u) != _host(page) || u == page) continue;
-      final text = _norm(a.text);
-      final href = u.toString();
-      final hm = _chapHref.allMatches(href).lastOrNull;
-      if (hm == null && !_chapText.hasMatch(text)) continue;
-      // Tiền tố URL trước phần "chuong-12" xác định link thuộc truyện nào.
-      final prefix = hm != null
-          ? href.substring(0, hm.start)
-          : href.substring(0, href.lastIndexOf('/') + 1);
-      final g = groups.putIfAbsent(prefix, () => {});
-      final attr = _norm(a.attributes['title'] ?? '');
-      var label = text;
-      if (!_chapText.hasMatch(label) && _chapText.hasMatch(attr)) label = attr;
-      final old = g[href];
-      if (old == null ||
-          (!_chapText.hasMatch(old) && _chapText.hasMatch(label)) ||
-          (_chapText.hasMatch(label) && label.length > old.length)) {
-        g[href] = label;
+    final all = <_Link>[];
+    final heads = <String>[''];
+    final top = _path(page);
+    void walk(Node n) {
+      if (n is! Element) return;
+      if (n.localName == 'a') {
+        final u = _resolve(base, n.attributes['href']);
+        if (u == null || !_sameSite(u, page) || u == page) return;
+        final text = _norm(n.text), attr = _norm(n.attributes['title'] ?? '');
+        final label = !ChapterNames.sure(text) && ChapterNames.sure(attr) ? attr : text;
+        all.add(_Link(u, label, heads.length - 1));
+        return;
       }
+      final h = RegExp(r'^(?:dt|h[1-6]|strong|b|p|div|span|th|li|td)$').hasMatch(n.localName!);
+      if (h && n.text.length < 60) {
+        final t = _norm(n.text);
+        final big = n.localName == 'dt' || n.localName!.startsWith('h');
+        if (t.isNotEmpty && !n.querySelectorAll('a').any((a) => ChapterNames.likely(_norm(a.text))) && (big || (_latestHead.hasMatch(t) || _mainHead.hasMatch(t)) && !ChapterNames.likely(t))) heads.add(t);
+      }
+      n.nodes.forEach(walk);
     }
-    if (groups.isEmpty) return const [];
+
+    if (doc.body != null) walk(doc.body!);
+
+    // Link cùng thư mục thuộc cùng một truyện.
+    final groups = <String, List<_Link>>{};
+    for (final l in all) {
+      final href = '${l.url}', hm = _hrefMatch(href);
+      l.sure = ChapterNames.sure(l.label) || hm != null;
+      (groups[hm != null ? href.substring(0, hm.start) : _dir(l.url)] ??= []).add(l);
+    }
+    int score(List<_Link> g) => {for (final l in g) if (l.sure) l.url}.length;
+    final real = {for (final e in groups.entries) if (score(e.value) > 0) e.key: e.value};
 
     // Bỏ link chương của truyện khác (cột "mới cập nhật", "đề cử"...).
-    final slug = page.pathSegments
-        .where((s) => s.isNotEmpty && !_indexPage.hasMatch(s))
-        .lastOrNull
-        ?.replaceFirst(RegExp(r'\.\w+$'), '');
-    List<MapEntry<String, Map<String, String>>> having(String part) =>
-        slug == null
-        ? []
-        : groups.entries.where((e) => e.key.contains(part)).toList();
-    var own = having('/$slug/');
-    if (own.isEmpty) own = having('/$slug-');
-    if (own.isEmpty) {
-      own = [
-        groups.entries.reduce(
-          (a, b) => b.value.length > a.value.length ? b : a,
-        ),
-      ];
+    List<MapEntry<String, List<_Link>>> mine(Map<String, List<_Link>> from) {
+      for (final part in page.pathSegments.reversed) {
+        final slug = part.replaceFirst(RegExp(r'\.\w+$'), '');
+        if (slug.length < 2 && !RegExp(r'\d').hasMatch(slug) || _indexPage.hasMatch(part)) continue;
+        for (final k in ['/$slug/', '/$slug-', '/${slug}_']) {
+          final own = from.entries.where((e) => e.key.contains(k)).toList();
+          if (own.isNotEmpty) return own;
+        }
+        if (!RegExp(r'\d').hasMatch(slug)) break;
+      }
+      return const [];
     }
 
-    final items = <(double?, ChapterRef)>[];
+    bool nav(_Link l) => l.label.isEmpty || _navText.hasMatch(l.label) || _lastPage.hasMatch(l.label);
+    final digit = RegExp(r'\d');
+    bool numbered(_Link l) => digit.hasMatch(_name(l.url)) && !_indexPage.hasMatch(_name(l.url)) && !_pageNo.hasMatch('${l.url}') && !nav(l);
+    var own = mine(real);
+    if (own.isEmpty && real.isNotEmpty) own = [real.entries.reduce((a, b) => score(b.value) > score(a.value) ? b : a)];
+    // Tên chương viết kiểu lạ: cần một danh sách đủ dài nằm đúng trong thư mục của truyện.
+    final most = own.fold(0, (m, e) => max(m, score(e.value)));
+    final odd = mine({for (final e in groups.entries) if ({for (final l in e.value) if (numbered(l)) l.url}.length >= max(5, most * 2)) e.key: e.value})
+        .where((e) => !top.startsWith(_path(Uri.parse(e.key))) || e.key == _dir(page.replace(path: '$top/x')))
+        .toList();
+    if (odd.isNotEmpty && own.every((e) => odd.every((o) => o.key != e.key))) own = odd;
+    if (own.isEmpty) return const [];
+
+    final picked = <_Link>[];
     for (final g in own) {
-      g.value.forEach((url, label) {
-        final n = _number(label, Uri.parse(url));
-        final ok = label.isNotEmpty && _chapText.hasMatch(label);
-        final title = ok || n == null
-            ? (label.isEmpty ? 'Chương ${items.length + 1}' : label)
-            : 'Chương ${n == n.roundToDouble() ? n.toInt() : n}';
-        items.add((n, ChapterRef(title, url)));
-      });
+      final n = score(g.value);
+      final ext = <String, int>{};
+      for (final l in g.value) {
+        if (l.sure || n == 0 && numbered(l)) ext[_ext(l.url)] = (ext[_ext(l.url)] ?? 0) + 1;
+      }
+      for (final l in g.value) {
+        // Chương không ghi số (番外, 请假条…) nằm lẫn trong danh sách, cùng kiểu địa chỉ.
+        if (l.sure || (n >= 3 || n == 0 || ChapterNames.likely(l.label)) && ext.containsKey(_ext(l.url)) && numbered(l)) picked.add(l);
+      }
     }
-    return sortChapters(items);
+
+    // Một địa chỉ có thể xuất hiện vài lần ("开始阅读", khối mới nhất, danh sách chính): lấy tên đầy đủ nhất.
+    final best = <String, String>{};
+    for (final l in picked) {
+      final k = '${l.url}', old = best[k];
+      if (nav(l) && old != null) continue;
+      final a = ChapterNames.sure(l.label), b = old != null && ChapterNames.sure(old);
+      if (old == null || _navText.hasMatch(old) || a && !b || a == b && l.label.length > old.length) best[k] = l.label;
+    }
+    final order = {for (final l in all) l: all.indexOf(l)};
+    picked.sort((a, b) => order[a]!.compareTo(order[b]!));
+
+    // Khối "chương mới nhất": có tiêu đề riêng và trang còn danh sách khác.
+    final runs = {for (final l in picked) l.run};
+    final side = {for (final r in runs) if (_latestHead.hasMatch(heads[r]) && !_mainHead.hasMatch(heads[r])) r};
+    if (runs.length > 1 && side.isEmpty && _latestHead.hasMatch(heads[runs.first])) side.add(runs.first);
+    if (side.length == runs.length) side.clear();
+
+    final seen = <String>{};
+    final items = <(double?, ChapterRef)>[];
+    // Đi từ cuối lên để lần xuất hiện sau cùng (danh sách chính) quyết định vị trí.
+    for (final l in picked.reversed) {
+      final url = '${l.url}';
+      if (!seen.add(l.run < 0 || side.contains(l.run) ? 's$url' : url)) continue;
+      final label = best[url]!;
+      final n = _number(label, l.url);
+      final named = label.isNotEmpty && !_navText.hasMatch(label) && (ChapterNames.sure(label) || n == null || label.runes.any(QuickTranslator.isHan));
+      final title = named ? label : (n == null ? 'Chương' : 'Chương ${n == n.roundToDouble() ? n.toInt() : n}');
+      items.add((n, ChapterRef(title, url, side: side.contains(l.run))));
+    }
+    return ChapterNames.arrange(items.reversed.toList());
   }
 
-  static List<ChapterRef> sortChapters(List<(double?, ChapterRef)> items) {
-    final nums = items.map((e) => e.$1).toList();
-    final unique = nums.whereType<double>().toSet().length;
-    // Chỉ sắp theo số khi số chương đáng tin (gần như không trùng/thiếu).
-    if (!nums.contains(null) && unique >= items.length * 0.95) {
-      final idx = List.generate(items.length, (i) => i)
-        ..sort((a, b) {
-          final c = nums[a]!.compareTo(nums[b]!);
-          return c != 0 ? c : a.compareTo(b);
-        });
-      return [for (final i in idx) items[i].$2];
-    }
-    // Đánh số lại theo quyển: giữ thứ tự trang, đảo lại nếu trang xếp giảm dần.
-    var up = 0, down = 0;
-    for (var i = 1; i < nums.length; i++) {
-      final a = nums[i - 1], b = nums[i];
-      if (a == null || b == null) continue;
-      if (b > a) up++;
-      if (b < a) down++;
-    }
-    final refs = [for (final e in items) e.$2];
-    return down > up ? refs.reversed.toList() : refs;
-  }
+  static List<ChapterRef> sortChapters(List<(double?, ChapterRef)> items) => ChapterNames.arrange(items);
 
   /// Gộp nhiều trang mục lục rồi sắp lại toàn bộ.
   static List<ChapterRef> mergeChapters(Iterable<List<ChapterRef>> pages) {
-    final seen = <String>{};
+    final main = <String>{}, side = <String>{};
     final all = <(double?, ChapterRef)>[];
     for (final p in pages) {
       for (final c in p) {
-        if (seen.add(urlKey(c.url))) all.add((_number(c.title, Uri.parse(c.url)), c));
+        if ((c.side ? side : main).add(urlKey(c.url))) all.add((_number(c.title, Uri.parse(c.url)), c));
       }
     }
+    all.removeWhere((e) => e.$2.side && main.contains(urlKey(e.$2.url)));
     return sortChapters(all);
   }
 
@@ -447,12 +520,29 @@ class Extractor {
     return '${m[1]}$next${m[3]}';
   }
 
-  static String? _fullTocUrl(Document doc, Uri base, Uri page) {
+  static String? _fullTocUrl(Document doc, Uri base, Uri page, bool empty) {
+    String? read;
     for (final a in doc.querySelectorAll('a[href]')) {
-      if (!_fullToc.hasMatch(_norm(a.text))) continue;
+      final t = _norm(a.text);
+      final full = _fullToc.hasMatch(t);
+      if (!full && !(empty && read == null && _readNow.hasMatch(t))) continue;
       final u = _resolve(base, a.attributes['href']);
-      if (u == null || _host(u) != _host(page) || u == page || u.path.length < 2) continue;
-      return u.toString();
+      if (u == null || !_sameSite(u, page) || u == page || u.path.length < 2) continue;
+      if (full) return u.toString();
+      read = u.toString();
+    }
+    return read;
+  }
+
+  /// Link về mục lục trên trang đọc chương.
+  static String? tocLink(String html, String url) {
+    final page = Uri.parse(url), doc = hp.parse(html), base = _base(doc, page);
+    final u = _fullTocUrl(doc, base, page, false);
+    if (u != null) return u;
+    // Nút chương sau của chương cuối, hoặc đường dẫn trên đầu trang, thường trỏ về trang truyện.
+    for (final a in doc.querySelectorAll('a[href]')) {
+      final t = _resolve(base, a.attributes['href']);
+      if (t != null && _sameSite(t, page) && _path(t).length > 1 && t != page && '${page.origin}${page.path}'.startsWith('${t.origin}${_path(t)}/')) return '$t';
     }
     return null;
   }
@@ -464,19 +554,63 @@ class Extractor {
 
   static int? pageNumber(String url) => int.tryParse(_pageNo.allMatches(url).lastOrNull?.group(1) ?? '');
 
-  static List<String> _tocPages(Document doc, Uri base, Uri page) {
+  /// Các trang mục lục còn lại, và vị trí của trang này giữa chúng.
+  static (List<String>, int) _tocPages(Document doc, Uri base, Uri page) {
     // Kiểu trang Trung Quốc: chọn trang mục lục bằng <select>.
     final options = <String>{};
     for (final o in doc.querySelectorAll('select option[value]')) {
       final u = _resolve(base, o.attributes['value']);
-      if (u != null && _host(u) == _host(page) && RegExp('[章页頁]|chương|trang', caseSensitive: false).hasMatch(o.text)) {
+      if (u != null && _sameSite(u, page) && RegExp(r'[章页頁]|chương|trang|^\W*\d+\s*[-–—~～至到]\s*\d+', caseSensitive: false).hasMatch(o.text)) {
         options.add(u.toString());
       }
     }
     if (options.length > 1) {
-      options.remove(page.toString());
-      return options.take(2000).toList();
+      final list = options.toList(), me = urlKey('$page');
+      final at = list.indexWhere((u) => urlKey(u) == me);
+      if (at >= 0) list.removeAt(at);
+      return (list.take(2000).toList(), max(0, at));
     }
+    final (pages, at) = _pagedByNumber(doc, base, page);
+    return pages.isNotEmpty ? (pages, at) : (_pagedByButton(doc, base, page), 0);
+  }
+
+  /// Số đứng cuối địa chỉ: /12_3/, /12/3.html, index_3.html.
+  static final _endNo = RegExp(r'(\d+)(?=/?$|\.\w+$)');
+
+  /// Nút 下一页, 尾页 hoặc dãy số trang mà địa chỉ không ghi chữ "page".
+  static List<String> _pagedByButton(Document doc, Uri base, Uri page) {
+    Uri? next, last;
+    var lastNo = 0;
+    for (final a in doc.querySelectorAll('a[href]')) {
+      final t = _norm(a.text);
+      final u = _resolve(base, a.attributes['href']);
+      if (u == null || u == page || !_sameSite(u, page)) continue;
+      if (next == null && _nextPart.hasMatch(t)) next = u;
+      if (_lastPage.hasMatch(t)) last = u;
+      final k = int.tryParse(RegExp(r'^[\[(第\s]*(\d{1,4})[\])页頁\s]*$').firstMatch(t)?[1] ?? '');
+      if (k == null || k < 2 || k <= lastNo || _endNo.firstMatch('$u')?[1] != '$k') continue;
+      Element? p = a.parent;
+      for (var i = 0; i < 3 && p != null; i++, p = p.parent) {
+        if (!RegExp('page|pagination|fenye|listpage', caseSensitive: false).hasMatch('${p.id} ${p.className}')) continue;
+        lastNo = k;
+        last ??= u;
+        if ((int.tryParse(_endNo.firstMatch('$last')?[1] ?? '') ?? 0) < k) last = u;
+        break;
+      }
+    }
+    final end = last == null ? null : _endNo.firstMatch('$last');
+    final no = int.tryParse(end?[1] ?? '');
+    if (end != null && no != null && no >= 2 && no <= 2000) {
+      String at(int i) => '$last'.replaceRange(end.start, end.start + end[1]!.length, '$i');
+      // Trang kế phải đúng là trang số 2 theo cùng khuôn, không thì chỉ lần theo nút.
+      final mine = int.tryParse(_endNo.firstMatch('$page')?[1] ?? '');
+      final here = mine != null && at(mine) == '$page' ? mine : 1;
+      if (next == null || at(here + 1) == '$next') return [for (var i = here + 1; i <= no; i++) at(i)];
+    }
+    return next == null ? const [] : ['$next'];
+  }
+
+  static (List<String>, int) _pagedByNumber(Document doc, Uri base, Uri page) {
     final self = page.toString();
     final root = self
         .replaceFirst(_pageNo, '')
@@ -495,15 +629,15 @@ class Extractor {
       last = n;
       sample = u;
     }
-    if (sample == null || last < 2) return const [];
+    if (sample == null || last < 2) return (const [], 0);
     final m = _pageNo.allMatches(sample).last;
     final cur =
         int.tryParse(_pageNo.allMatches(self).lastOrNull?.group(1) ?? '') ?? 1;
     final digits = m.group(1)!.length;
-    return [
+    return ([
       for (var i = 1; i <= min(last, 2000); i++)
         if (i != cur) sample.replaceRange(m.end - digits, m.end, '$i'),
-    ];
+    ], cur - 1);
   }
 
   // --------------------------------------------------------------- Nội dung
@@ -513,11 +647,12 @@ class Extractor {
     String pageUrl, {
     String? selector,
     int minScore = 200,
+    bool first = true,
   }) {
     final doc = hp.parse(html);
     final page = Uri.parse(pageUrl);
     final base = _base(doc, page);
-    final part = _partUrl(doc, base, page);
+    final part = _partUrl(doc, base, page, first);
     final next = _nextUrl(doc, base, page);
     final title = _chapterTitle(doc);
     final whole = _norm(doc.body?.text ?? '');
@@ -571,11 +706,11 @@ class Extractor {
   static String _chapterTitle(Document d) {
     for (final e in d.querySelectorAll('.chapter-title,.chr-title,h1,h2,h3')) {
       final t = _norm(e.text);
-      if (t.length < 200 && _chapText.hasMatch(t)) return t;
+      if (t.length < 200 && ChapterNames.sure(t)) return t;
     }
     final raw = _norm(d.querySelector('title')?.text ?? '');
     for (final part in raw.split(RegExp(r'\s+[-|–]\s+'))) {
-      if (_chapText.hasMatch(part)) return part.trim();
+      if (ChapterNames.sure(part)) return part.trim();
     }
     final h = _norm(d.querySelector('h1')?.text ?? '');
     return h.isNotEmpty ? h : (raw.isEmpty ? 'Chương' : raw);
@@ -597,9 +732,9 @@ class Extractor {
     for (final a in cand) {
       final u = _resolve(base, a.attributes['href']);
       if (u != null &&
-          _host(u) == _host(page) &&
+          _sameSite(u, page) &&
           u != page.removeFragment() &&
-          (_chapHref.hasMatch(u.toString()) || _sibling(u, page))) {
+          (_hrefMatch(u.toString()) != null || _sibling(u, page))) {
         return u.toString();
       }
     }
@@ -609,27 +744,36 @@ class Extractor {
       final u = _resolve(base, RegExp('''location[^'"]*['"]([^'"]+)['"]''').firstMatch(e.attributes['onclick']!)?.group(1));
       if (u != null && _host(u) == _host(page) && u != page.removeFragment()) return u.toString();
     }
+    // Địa chỉ chương sau ghi trong đoạn mã: var nextpage = "/12/346.html".
+    for (final e in d.querySelectorAll('script')) {
+      for (final m in _scriptNext.allMatches(e.text)) {
+        final u = _resolve(base, m[1]!.replaceAll(r'\/', '/').replaceAll('&amp;', '&'));
+        if (u != null && _sameSite(u, page) && u != page.removeFragment() && (_hrefMatch('$u') != null || _sibling(u, page))) return '$u';
+      }
+    }
     return null;
   }
 
+  static final _scriptNext = RegExp('''(?:next_?-?(?:page|url|chapter|chap|link|href)?(?:_?url)?|url_?next)["']?\\s*[:=]\\s*["']([^"'<>\\s]+)["']''', caseSensitive: false);
+
   /// Cùng thư mục, tên file có số: /book/12/345.html → /book/12/346.html.
-  static bool _sibling(Uri a, Uri b) {
-    String dir(Uri u) => u.path.substring(0, u.path.lastIndexOf('/') + 1);
-    final name = a.path.substring(dir(a).length);
-    return dir(a) == dir(b) && name.contains(RegExp(r'\d')) && !_indexPage.hasMatch(name);
-  }
+  static bool _sibling(Uri a, Uri b) => _dir(a) == _dir(b) && _name(a).contains(RegExp(r'\d')) && !_indexPage.hasMatch(_name(a));
 
   /// Phần tiếp theo của cùng một chương: 345.html → 345_2.html.
-  static String? _partUrl(Document d, Uri base, Uri page) {
+  /// [first] là trang mở đầu chương: 12_57.html khi đó là chương 57, phần sau phải là 12_57_2.html.
+  static String? _partUrl(Document d, Uri base, Uri page, bool first) {
+    String whole(Uri u) => _path(u).replaceFirst(RegExp(r'\.\w+$'), '');
+    final own = first && !RegExp(r'[_-]1$').hasMatch(whole(page)) ? whole(page) : null;
     String stem(Uri u) => u.path
         .replaceFirst(RegExp(r'\.\w+$'), '')
         .replaceFirst(RegExp(r'[_-]\d{1,2}$'), '');
     for (final a in d.querySelectorAll('a[href]')) {
-      if (!_nextPart.hasMatch(_norm(a.text)) && !_nextText.hasMatch(_norm(a.text))) continue;
+      final page1 = _nextPart.hasMatch(_norm(a.text));
+      if (!page1 && !_nextText.hasMatch(_norm(a.text))) continue;
       final u = _resolve(base, a.attributes['href']);
       if (u == null || u == page || _host(u) != _host(page)) continue;
       if (RegExp(r'[_-]\d{1,2}(?:\.\w+)?$').hasMatch(u.path) &&
-          stem(u) == stem(page) &&
+          (own != null ? stem(u) == own : stem(u) == stem(page) && (page1 || !first)) &&
           !RegExp(r'(?:chuong|chapter|chap|hoi)[-_]\d+$', caseSensitive: false).hasMatch(u.path.replaceFirst(RegExp(r'[/]?(?:\.\w+)?$'), ''))) {
         return u.toString();
       }
@@ -728,4 +872,14 @@ class Extractor {
     final t = _norm(d.querySelector('h1,h2,h3')?.text ?? '');
     return t.isEmpty || t.length > 200 ? null : t;
   }
+}
+
+class _Link {
+  _Link(this.url, this.label, this.run);
+  final Uri url;
+  final String label;
+
+  /// Nằm dưới tiêu đề thứ mấy của trang.
+  final int run;
+  bool sure = false;
 }

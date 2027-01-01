@@ -1,0 +1,72 @@
+# Dựng bản Windows (giải nén là chạy) để thử tính năng trước khi cài lên điện thoại, iPad.
+name: Windows
+on:
+  push:
+    branches: [main, thu-nghiem]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.5
+          channel: stable
+          cache: true
+      # Chỉ bản Windows mang theo SQLite; điện thoại và iPad đã có sẵn trong máy.
+      - name: Chuyển SQLite sang dependencies
+        run: |
+          sed -i '/^  sqflite_common_ffi:/d' pubspec.yaml
+          sed -i 's/^  sherpa_onnx:.*/&\n  sqflite_common_ffi: ^2.4.0+3/' pubspec.yaml
+          flutter pub get
+      - run: flutter build windows --release -t lib/main_windows.dart
+      - name: Đóng gói
+        run: |
+          R=build/windows/x64/runner/Release
+          # Máy chưa cài Visual C++ vẫn chạy được.
+          D="$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/"*/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT | tail -1)"
+          cp "$D"/{msvcp140,msvcp140_1,msvcp140_2,vcruntime140,vcruntime140_1}.dll "$R"/
+          ls -la "$R"
+          mkdir -p out && mv "$R" out/HayDocTruyen
+      - name: Mở thử app
+        shell: pwsh
+        run: |
+          $p = Start-Process out/HayDocTruyen/HayDocTruyen.exe -PassThru
+          Start-Sleep 25
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $i.Save("$pwd/out/man-hinh.png")
+          if ($p.HasExited) { throw "App tự thoát, mã $($p.ExitCode)" }
+          $db = Get-ChildItem $env:APPDATA -Recurse -Filter library.db -ErrorAction SilentlyContinue
+          if (-not $db) { throw 'App không tạo được tủ truyện' }
+          $db | Format-Table FullName, Length
+          Stop-Process -Id $p.Id
+      - name: Nén
+        shell: pwsh
+        run: Compress-Archive out/HayDocTruyen out/HayDocTruyen-Windows.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: man-hinh
+          path: out/man-hinh.png
+      - name: Đăng bản phát hành
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)"
+          # Không đánh dấu "latest": link cài iPad dùng mục đó.
+          gh release create "windows-$V-$GITHUB_RUN_NUMBER" out/HayDocTruyen-Windows.zip out/man-hinh.png \
+            --target "$GITHUB_SHA" --title "HayDocTruyen $V cho Windows" --latest=false --prerelease \
+            --notes "Giải nén rồi mở HayDocTruyen.exe. SHA-256: $(sha256sum out/HayDocTruyen-Windows.zip | cut -d' ' -f1)"

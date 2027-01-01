@@ -47,7 +47,7 @@ Future<void> showBookMenu(BuildContext context, Book book) {
                 item(
                   Icons.sync_rounded,
                   'Cập nhật chương mới',
-                  web ? 'Tải tiếp từ chương ${book.total} tới hết' : 'Truyện nhập từ file nên không có nguồn để cập nhật',
+                  web ? 'So với trang nguồn, tải mọi chương còn thiếu' : 'Truyện nhập từ file nên không có nguồn để cập nhật',
                   web ? () => updateBook(context, book) : null,
                 ),
               ],
@@ -65,7 +65,7 @@ Future<void> showBookMenu(BuildContext context, Book book) {
   );
 }
 
-/// Tải các chương ra sau chương cuối đang có, rồi báo được bao nhiêu chương.
+/// So với trang nguồn rồi tải mọi chương còn thiếu, báo rõ được bao nhiêu chương.
 Future<void> updateBook(BuildContext context, Book book) async {
   final s = AppScope.of(context);
   showMessage(context, 'Đang tìm chương mới của ${s.title(book)}…');
@@ -73,7 +73,7 @@ Future<void> updateBook(BuildContext context, Book book) async {
   try {
     final n = await s.novels.refresh(book);
     final error = s.novels.state(book.id)?.error;
-    text = n > 0 ? 'Đã thêm $n chương mới.' : error ?? 'Truyện chưa có chương mới.';
+    text = n.message(error: error, translate: (t) => s.translate(book, t));
   } catch (e) {
     text = '$e';
   }

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_scope.dart';
 import '../models.dart';
@@ -7,6 +9,7 @@ import '../ui/art.dart';
 import '../ui/book_menu.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'browser_screen.dart';
 import 'edit_book_screen.dart';
 import 'names_screen.dart';
 import 'player_screen.dart';
@@ -249,7 +252,6 @@ class _BookScreenState extends State<BookScreen> {
           children: [
             if (b.isChinese) _chip('Tiếng Trung · ${b.mode.label}'),
             for (final g in s.genres(b)) _chip(g),
-            if (b.sourceUrl != null) _chip(Uri.tryParse(b.sourceUrl!)?.host ?? ''),
           ],
         ),
         const SizedBox(height: 22),
@@ -271,6 +273,7 @@ class _BookScreenState extends State<BookScreen> {
             ),
         ],
         if (running || !b.complete || st?.error != null) ...[const SizedBox(height: 20), _downloads(b, s, st, running)],
+        if (b.sourceUrl != null) ...[const SizedBox(height: 20), _sourceCard(b, s, running)],
         const SizedBox(height: 26),
         Row(
           children: [
@@ -296,6 +299,84 @@ class _BookScreenState extends State<BookScreen> {
           decoration: ShapeDecoration(color: Colors.black.withValues(alpha: .35), shape: const StadiumBorder()),
           child: Text(t, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500)),
         );
+
+  /// Link nguồn để mở trang gốc và đối chiếu số chương bằng mắt.
+  Widget _sourceCard(Book b, Services s, bool running) {
+    final url = b.sourceUrl!;
+    final last = _chapters.where((c) => c.url != null).lastOrNull;
+    final at = b.checkedAt;
+    String two(int n) => '$n'.padLeft(2, '0');
+    const soft = TextStyle(color: Color(0xD9FFFFFF), fontSize: 13, height: 1.5);
+    Widget act(IconData i, String t, VoidCallback? f) => TextButton.icon(
+      style: TextButton.styleFrom(foregroundColor: C.yellow, disabledForegroundColor: Colors.white38, padding: const EdgeInsets.symmetric(horizontal: 8)),
+      onPressed: f,
+      icon: Icon(i, size: 18),
+      label: Text(t),
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      decoration: BoxDecoration(color: Colors.black.withValues(alpha: .28), borderRadius: BorderRadius.circular(22)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Link nguồn', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          SelectableText(url, maxLines: 3, style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.4)),
+          const SizedBox(height: 8),
+          Text(
+            [
+              if (at == null) 'Bấm Kiểm tra để so số chương với trang nguồn.' else 'Trang nguồn: ${b.listed} chương. Trong máy: ${b.downloaded}/${b.total} chương.',
+              if (b.latest != null) 'Mới nhất trên trang: ${s.translate(b, b.latest!, _names)}',
+              if (at != null) 'Kiểm tra lúc ${two(at.hour)}:${two(at.minute)} ngày ${two(at.day)}/${two(at.month)}',
+            ].join('\n'),
+            style: soft,
+          ),
+          Wrap(
+            children: [
+              act(Icons.sync_rounded, 'Kiểm tra', running ? null : () => updateBook(context, b)),
+              act(Icons.open_in_browser_rounded, 'Mở trang', () => push<void>(context, BrowserScreen(start: url))),
+              if (last != null) act(Icons.last_page_rounded, 'Chương cuối', () => push<void>(context, BrowserScreen(start: last.url!))),
+              act(Icons.copy_rounded, 'Sao chép', () async {
+                await Clipboard.setData(ClipboardData(text: url));
+                if (mounted) showMessage(context, 'Đã sao chép link.');
+              }),
+              act(Icons.launch_rounded, 'Mở ngoài app', () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)),
+              act(Icons.edit_rounded, 'Đổi link', running ? null : () => _changeSource(b, s)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _changeSource(Book b, Services s) async {
+    final text = TextEditingController(text: b.sourceUrl);
+    final url = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Đổi link nguồn'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Dùng khi web đổi địa chỉ. Dán link trang mục lục của đúng truyện này, các chương đã tải vẫn được giữ.'),
+            const SizedBox(height: 14),
+            TextField(controller: text, keyboardType: TextInputType.url, maxLines: 3, minLines: 1, decoration: const InputDecoration(labelText: 'Link trang truyện')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, text.text.trim()), child: const Text('Lưu và kiểm tra')),
+        ],
+      ),
+    );
+    if (url == null || url == b.sourceUrl || !mounted) return;
+    if (!RegExp(r'^https?://[^/\s]+\.[^/\s]+', caseSensitive: false).hasMatch(url)) return showMessage(context, 'Link phải bắt đầu bằng http:// hoặc https://.');
+    await s.novels.setSource(b, url);
+    final now = await s.db.book(b.id);
+    if (now != null && mounted) await updateBook(context, now);
+  }
 
   Widget _downloads(Book b, Services s, DownloadState? st, bool running) => Container(
     padding: const EdgeInsets.all(16),

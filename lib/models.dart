@@ -1,7 +1,10 @@
 class ChapterRef {
   final String title;
   final String url;
-  const ChapterRef(this.title, this.url);
+
+  /// Chỉ thấy trong khối "chương mới nhất", chưa rõ vị trí trong mục lục.
+  final bool side;
+  const ChapterRef(this.title, this.url, {this.side = false});
 }
 
 /// Kết quả bóc tách trang giới thiệu (mục lục) của một truyện.
@@ -16,6 +19,15 @@ class NovelInfo {
 
   /// Các trang mục lục còn lại (nếu mục lục bị chia trang).
   final List<String> morePages;
+
+  /// Vị trí của trang đang đọc giữa [morePages].
+  final int tocIndex;
+
+  /// Tên chương mới nhất mà trang tự ghi.
+  final String? latest;
+
+  /// Số chương đọc được trong toàn bộ mục lục, trước khi người dùng chọn khoảng.
+  final int listed;
 
   /// Trang mục lục đầy đủ, khi trang này chỉ liệt kê vài chương.
   final String? fullToc;
@@ -32,11 +44,15 @@ class NovelInfo {
     this.genres = const [],
     this.chapters = const [],
     this.morePages = const [],
+    this.tocIndex = 0,
+    this.latest,
+    this.listed = 0,
     this.fullToc,
     this.untilEnd = true,
   });
 
-  NovelInfo copyWith({String? title, List<ChapterRef>? chapters, bool? untilEnd}) => NovelInfo(
+  NovelInfo copyWith({String? title, List<ChapterRef>? chapters, bool? untilEnd, int? listed, String? latest}) => NovelInfo(
+    listed: listed ?? this.listed,
     title: title ?? this.title,
     sourceUrl: sourceUrl,
     author: author,
@@ -45,6 +61,7 @@ class NovelInfo {
     genres: genres,
     chapters: chapters ?? this.chapters,
     untilEnd: untilEnd ?? this.untilEnd,
+    latest: latest ?? this.latest,
   );
 }
 
@@ -108,6 +125,11 @@ class Book {
   final String lang;
   final ReadMode mode;
 
+  /// Lần kiểm tra gần nhất: số chương trang nguồn liệt kê và tên chương mới nhất ở đó.
+  final int listed;
+  final String? latest;
+  final DateTime? checkedAt;
+
   const Book({
     required this.id,
     required this.title,
@@ -128,6 +150,9 @@ class Book {
     this.selector,
     this.lang = 'vi',
     this.mode = ReadMode.original,
+    this.listed = 0,
+    this.latest,
+    this.checkedAt,
   });
 
   bool get isChinese => lang == 'zh';
@@ -159,6 +184,9 @@ class Book {
     selector: r['selector'] as String?,
     lang: r['lang'] as String,
     mode: ReadMode.values.asNameMap()[r['mode']] ?? ReadMode.original,
+    listed: r['listed'] as int,
+    latest: r['latest'] as String?,
+    checkedAt: r['checked_at'] == 0 ? null : DateTime.fromMillisecondsSinceEpoch(r['checked_at'] as int),
   );
 }
 

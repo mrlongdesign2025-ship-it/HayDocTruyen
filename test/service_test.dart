@@ -172,9 +172,9 @@ void main() {
     await svc.download(id);
     expect((await db.book(id))!.total, 12);
     chapters = 15;
-    expect(await svc.refresh((await db.book(id))!), 3);
+    expect((await svc.refresh((await db.book(id))!)).added, 3);
     expect((await db.chapters(id)).last.title, 'Chương 15');
-    expect(await svc.refresh((await db.book(id))!), 0);
+    expect((await svc.refresh((await db.book(id))!)).added, 0);
   });
 
   test(
@@ -285,7 +285,7 @@ void main() {
     addTearDown(old.close);
     final sv = NovelService(old, svc.fetcher, delay: Duration.zero, backoff: Duration.zero);
     // Truyện bị thiếu chương 4 tới 8 từ bản trước: cập nhật là lấp đủ.
-    expect(await sv.refresh((await old.books()).single), 7);
+    expect((await sv.refresh((await old.books()).single)).added, 7);
     expect([for (final c in await old.chapters(1)) c.title], all(12));
   });
 

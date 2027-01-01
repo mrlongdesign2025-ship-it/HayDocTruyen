@@ -2,7 +2,7 @@
   "id": "./",
   "name": "HayDocTruyen",
   "short_name": "HayDocTruyen",
-  "description": "Đọc và nghe truyện trên iPad, không cần mạng.",
+  "description": "Đọc truyện trên iPad, không cần mạng.",
   "lang": "vi",
   "start_url": "./",
   "scope": "./",

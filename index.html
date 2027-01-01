@@ -4,7 +4,7 @@
   <base href="./">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <meta name="description" content="Đọc và nghe truyện trên iPad, không cần mạng.">
+  <meta name="description" content="Đọc truyện trên iPad, không cần mạng.">
   <meta name="robots" content="noindex">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#EFEBEA" media="(prefers-color-scheme: light)">
@@ -26,13 +26,33 @@
     #cho { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 32px; text-align: center; }
     #cho img { width: 96px; height: 96px; border-radius: 22px; }
     #cho p { max-width: 420px; margin: 0; }
-    #them { position: fixed; z-index: 10; left: 16px; right: 16px; top: 16px; max-width: 560px; margin: 0 auto; box-sizing: border-box; display: flex; gap: 12px; align-items: center; padding: 14px 8px 14px 18px; border-radius: 20px; background: #1B1B1D; color: #fff; font-size: 15px; }
-    #them button { flex: none; min-width: 72px; min-height: 44px; border: 0; border-radius: 22px; background: none; color: #FFB04D; font: inherit; font-weight: 600; }
-    @media (prefers-color-scheme: dark) { #them { background: #EDE8E6; color: #121111; } #them button { color: #8A4B00; } }
+    [hidden] { display: none !important; }
+    #cai { box-sizing: border-box; min-height: 100%; max-width: 560px; margin: 0 auto; padding: max(48px, env(safe-area-inset-top)) 30px 48px; }
+    #cai img { display: block; width: 84px; height: 84px; border-radius: 20px; }
+    #cai h1 { margin: 24px 0 8px; font-size: 32px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+    #cai ol { margin: 28px 0; padding: 0; list-style: none; counter-reset: b; }
+    #cai li { position: relative; margin: 0 0 20px; padding-left: 52px; counter-increment: b; }
+    #cai li::before { content: counter(b); position: absolute; left: 0; top: -2px; width: 34px; height: 34px; border-radius: 17px; background: #0B0B0B; color: #fff; text-align: center; font-weight: 600; line-height: 34px; }
+    #cai svg { width: 20px; height: 20px; vertical-align: -3px; }
+    #cai small { display: block; font-size: 15px; opacity: .72; }
+    #cai button { min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
+    @media (prefers-color-scheme: dark) { #cai li::before { background: #EDE8E6; color: #121111; } }
   </style>
 </head>
 <body>
   <div id="cho" role="status"><img src="icons/icon-192.png" alt=""><p>Đang mở HayDocTruyen…</p></div>
+  <main id="cai" hidden>
+    <img src="icons/icon-192.png" alt="">
+    <h1>Thêm HayDocTruyen vào màn hình chính</h1>
+    <div>Đây mới là trang cài đặt trong Safari. App thật mở từ màn hình chính, toàn màn hình và giữ truyện của bạn.</div>
+    <ol>
+      <li>Bấm nút Chia sẻ <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 12V2M6.5 5 10 1.8 13.5 5M6 8H4v10h12V8h-2"/></svg> của Safari.<small>Không thấy thì bấm nút ba chấm trước.</small></li>
+      <li>Chọn "Thêm vào MH chính".<small>Nếu có công tắc "Mở dưới dạng ứng dụng web" (Open as Web App) thì phải để bật.</small></li>
+      <li>Bấm Thêm, rồi mở HayDocTruyen từ màn hình chính và nhập truyện ở đó.</li>
+    </ol>
+    <p>Bấm biểu tượng mà vẫn ra trang này? Xoá biểu tượng đó rồi thêm lại, nhớ bật công tắc ở bước 2.</p>
+    <button id="van-mo" type="button">Mở tủ truyện đã nhập trong Safari</button>
+  </main>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <base href="./">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="description" content="Đọc và nghe truyện trên iPad, không cần mạng.">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#EFEBEA" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121111" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="HayDocTruyen">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.json">
+  <title>HayDocTruyen</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #EFEBEA; color: #1B1B1D; font: 17px/1.5 -apple-system, system-ui, sans-serif; }
+    /* Nhấn giữ bìa sách là sửa truyện, không phải bôi đen chữ của Safari. */
+    html, body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    input, textarea { -webkit-user-select: text; user-select: text; }
+    @media (prefers-color-scheme: dark) { html, body { background: #121111; color: #EDE8E6; } }
+    #cho { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 32px; text-align: center; }
+    #cho img { width: 96px; height: 96px; border-radius: 22px; }
+    #cho p { max-width: 420px; margin: 0; }
+    #them { position: fixed; z-index: 10; left: 16px; right: 16px; top: 16px; max-width: 560px; margin: 0 auto; box-sizing: border-box; display: flex; gap: 12px; align-items: center; padding: 14px 8px 14px 18px; border-radius: 20px; background: #1B1B1D; color: #fff; font-size: 15px; }
+    #them button { flex: none; min-width: 72px; min-height: 44px; border: 0; border-radius: 22px; background: none; color: #FFB04D; font: inherit; font-weight: 600; }
+    @media (prefers-color-scheme: dark) { #them { background: #EDE8E6; color: #121111; } #them button { color: #8A4B00; } }
+  </style>
+</head>
+<body>
+  <div id="cho" role="status"><img src="icons/icon-192.png" alt=""><p>Đang mở HayDocTruyen…</p></div>
+  <script src="app.js"></script>
+</body>
+</html>

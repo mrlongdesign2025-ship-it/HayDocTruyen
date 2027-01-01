@@ -1,0 +1,52 @@
+Từ điển Trung Việt trong app được dựng từ hai nguồn dưới đây, có rút gọn, chỉnh sửa và bổ sung.
+
+CVDICT, https://github.com/ph0ngp/CVDICT
+Dựa trên CC-CEDICT. Giấy phép Creative Commons Attribution-ShareAlike 4.0 International, https://creativecommons.org/licenses/by-sa/4.0/. Tệp từ điển đã chỉnh sửa (assets/dict/zhvi.tsv.gz) được phát hành theo cùng giấy phép.
+
+hanviet-pinyin-wordlist
+Copyright (c) 2024 Phong Phan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------
+jieba 0.42.1 (https://github.com/fxsjy/jieba)
+Dùng: bảng tần suất và từ loại (dict.txt) để tách từ.
+
+The MIT License (MIT)
+
+Copyright (c) 2013 Sun Junyi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------
+Từ điển VietPhrase (tải thêm trong app, hoặc đóng kèm bản cài riêng)
+Nguồn: https://github.com/duongden/script-vietphrase-translator, GPL-3.0-only (Vietphrase.txt, Names.txt).
+Bản đóng kèm có gộp thêm dữ liệu cộng đồng từ https://key.vietphrase.info.
+
+------------------------------------------------------------
+Bộ lọc quảng cáo (assets/adblock/rules.json.gz), gộp từ:
+- ABPVN List: https://github.com/abpvn/abpvn, GPL-3.0.
+- EasyList, EasyList China: https://easylist.to, GPL-3.0-or-later hoặc CC BY-SA 3.0-or-later.
+
+------------------------------------------------------------
+Tên quốc tế của tác phẩm và nhân vật (assets/dict/quocte.tsv.gz)
+Nguồn: Wikidata, https://www.wikidata.org, CC0 1.0. Dựng lại bằng tool/get_wikidata.py và tool/build_world.py.

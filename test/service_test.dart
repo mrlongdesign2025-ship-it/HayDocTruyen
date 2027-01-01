@@ -25,6 +25,7 @@ void main() {
   int Function(int n, int hit) status = (_, _) => 200;
   final hits = <String, int>{};
   var latency = Duration.zero;
+  var slow = <int, Duration>{}; // riêng các chương này trả lời chậm
   var now = 0, peak = 0;
   final body = 'Nội dung chương rất dài để thử nghiệm bộ bóc tách. ' * 8;
 
@@ -57,13 +58,15 @@ void main() {
     gone = {};
     status = (_, _) => 200;
     latency = Duration.zero;
+    slow = {};
     hits.clear();
     server = await HttpServer.bind('127.0.0.1', 0);
     root = 'http://127.0.0.1:${server.port}';
     server.listen((r) async {
       final p = r.uri.path;
       if (++now > peak) peak = now;
-      if (latency > Duration.zero) await Future<void>.delayed(latency);
+      final wait = slow[int.tryParse(RegExp(r'chuong-(\d+)').firstMatch(p)?[1] ?? '')] ?? latency;
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
       hits[p] = (hits[p] ?? 0) + 1;
       if (p == '/kiem-lai/chuong-3/' && hits[p] == 1) {
         r.response.statusCode = 503; // lỗi tạm thời, phải tự thử lại
@@ -126,6 +129,19 @@ void main() {
     locked = {};
     await svc.download(id);
     expect((await db.book(id))!.downloaded, 12);
+  });
+
+  test('chương tải xong muộn không xoá mất lý do dừng', () async {
+    chapters = 15;
+    listed = {for (var i = 10; i <= 15; i++) i};
+    locked = {for (var i = 11; i <= 15; i++) i};
+    // Chương 10 về sau khi các chương khoá đã làm lượt tải phải dừng.
+    latency = const Duration(milliseconds: 100);
+    slow = {10: const Duration(milliseconds: 1500)};
+    final id = await svc.addNovel(await svc.analyze('$root/kiem-lai/'));
+    await svc.download(id);
+    expect((await db.book(id))!.downloaded, 1);
+    expect(svc.state(id)!.error, contains('đăng nhập'));
   });
 
   test('đoạn trả phí dài: thôi dò sớm, không gõ cửa từng chương', () async {

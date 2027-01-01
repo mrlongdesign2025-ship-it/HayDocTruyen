@@ -585,8 +585,9 @@ class _Crawl {
     _locked = _odd = _gone = 0;
     s
       ..done += 1
-      ..error = null
       ..note = null;
+    // Lượt tải đã phải dừng thì giữ lý do: chương mở dở từ trước vẫn có thể xong muộn.
+    if (!_ended) s.error = null;
     _fails = 0;
     // Trang chịu được thì tăng số chương tải cùng lúc và rút ngắn quãng nghỉ.
     s.lanes = min(s.lanes + (_slowed ? .1 : .5), DownloadState.maxLanes);

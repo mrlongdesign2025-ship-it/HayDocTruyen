@@ -54,6 +54,13 @@ Phim, sách, bài hát, trò chơi và người nước ngoài giữ tên quốc
 dịch sang tiếng Việt. Dữ liệu lấy từ Wikidata (CC0), dựng lại bằng `tool/get_wikidata.py`,
 `tool/get_wikidata_cn.py` rồi `tool/build_world.py`.
 
+## Gửi truyện qua Wi-Fi
+
+Thư viện → nút chuyển truyện, hoặc nhấn giữ một truyện → "Gửi sang máy khác". Gửi cả bộ hoặc
+tách một đoạn chương. Máy nhận mở màn "Nhận truyện" (máy chủ HTTP cổng 45871, chỉ chạy khi màn
+này mở) và phải bấm đồng ý; máy gửi dò các địa chỉ cùng mạng để tìm. Dữ liệu đi thẳng giữa hai
+máy, không mã hoá, nên chỉ gửi tới địa chỉ trong mạng nội bộ. Truyện đã có thì ghép thêm chương
+thiếu, không đè nội dung cũ. Mã: `lib/services/share.dart`, `LibraryDb.shareBook/importShared`.
 ## Chặn quảng cáo
 
 Trình duyệt trong app chặn theo `assets/adblock/rules.json.gz` (gộp từ ABPVN và EasyList) và

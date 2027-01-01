@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -20,13 +21,14 @@ class LibraryDb {
     final db = await (factory ?? databaseFactory).openDatabase(
       p.join(dir, 'library.db'),
       options: OpenDatabaseOptions(
-        version: 5,
+        version: 6,
         onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
         onUpgrade: (d, from, _) async {
           if (from < 2) await _v2(d);
           if (from < 3) await _v3(d);
           if (from < 4) await _v4(d);
           if (from < 5) await _v5(d);
+          if (from < 6) await _v6(d);
         },
         onCreate: (d, _) async {
           await d.execute(
@@ -51,6 +53,7 @@ class LibraryDb {
           await _v3(d);
           await _v4(d);
           await _v5(d);
+          await _v6(d);
         },
       ),
     );
@@ -100,6 +103,159 @@ class LibraryDb {
     for (final c in ['listed INTEGER NOT NULL DEFAULT 0', 'latest TEXT', 'checked_at INTEGER NOT NULL DEFAULT 0']) {
       await d.execute('ALTER TABLE books ADD COLUMN $c');
     }
+  }
+
+  /// Mã nhận ra cùng một truyện trên nhiều máy, đặt khi gửi hoặc nhận lần đầu.
+  static Future<void> _v6(Database d) => d.execute('ALTER TABLE books ADD COLUMN share_id TEXT');
+
+  /// Đóng gói các chương ở vị trí [from]..[to] (tính cả hai đầu) để gửi sang máy khác.
+  /// Trả về gói và mã các chương có nội dung, theo thứ tự trong gói; null nếu không còn truyện.
+  Future<(SharedBook, List<(int index, int chapterId)>)?> shareBook(int id, {required int from, required int to, bool place = true}) async {
+    final r = (await _db.query('books', where: 'id=?', whereArgs: [id])).firstOrNull;
+    if (r == null) return null;
+    final b = Book.fromRow(r);
+    var key = r['share_id'] as String?;
+    if (key == null) {
+      final rnd = Random.secure();
+      key = [for (var i = 0; i < 16; i++) rnd.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+      await _db.update('books', {'share_id': key}, where: 'id=?', whereArgs: [id]);
+    }
+    final rows = await _db.rawQuery('SELECT id, idx, title, url, length(content) AS n FROM chapters WHERE book_id=? ORDER BY idx', [id]);
+    // Chương chưa tải mà không có địa chỉ thì máy nhận không làm gì được.
+    final part = [for (final c in rows) if ((c['idx'] as int) >= from && (c['idx'] as int) <= to && (c['n'] != null || c['url'] != null)) c];
+    final reading = place ? part.indexWhere((c) => c['idx'] == b.lastChapter) : -1;
+    List<int>? cover;
+    try {
+      if (b.coverPath != null) cover = await File(b.coverPath!).readAsBytes();
+    } on FileSystemException {
+      // Mất tệp bìa thì máy nhận dùng bìa vẽ sẵn.
+    }
+    return (
+      SharedBook(
+        shareId: key,
+        title: b.title,
+        ownTitle: b.ownTitle,
+        author: b.author,
+        description: b.description,
+        lang: b.lang,
+        mode: b.mode,
+        sourceUrl: b.sourceUrl,
+        selector: b.selector,
+        genres: b.genres,
+        ownGenres: r['own_genres'] == 1,
+        ownCover: b.ownCover,
+        untilEnd: b.untilEnd && rows.isNotEmpty && to >= (rows.last['idx'] as int),
+        lastChapter: max(0, reading),
+        lastOffset: reading < 0 ? 0 : b.lastOffset,
+        names: await names(id),
+        cover: cover,
+        toc: [for (final c in part) SharedRef(c['title'] as String, c['url'] as String?, c['n'] as int?)],
+      ),
+      [for (final (i, c) in part.indexed) if (c['n'] != null) (i, c['id'] as int)],
+    );
+  }
+
+  /// Đọc lần lượt nội dung các chương cần gửi, mỗi lúc chỉ giữ một chương trong bộ nhớ.
+  Stream<SharedText> shareTexts(List<(int index, int chapterId)> ids) async* {
+    for (final (i, id) in ids) {
+      final r = (await _db.query('chapters', columns: ['content', 'next_url', 'vi_title', 'vi_content'], where: 'id=? AND content IS NOT NULL', whereArgs: [id])).firstOrNull;
+      if (r == null) continue; // vừa bị xoá: máy nhận thấy thiếu và bỏ cả gói
+      yield SharedText(i, r['content'] as String, nextUrl: r['next_url'] as String?, viTitle: r['vi_title'] as String?, viText: r['vi_content'] as String?);
+    }
+  }
+
+  /// Truyện trong máy ứng với gói nhận được: cùng mã, hoặc cùng trang nguồn.
+  Future<int?> findShared(SharedBook n) => _findShared(_db, n);
+
+  static Future<int?> _findShared(DatabaseExecutor d, SharedBook n) async {
+    final all = await d.query('books', columns: ['id', 'source_url', 'share_id'], orderBy: 'id');
+    final key = n.sourceUrl == null ? null : Extractor.urlKey(n.sourceUrl!);
+    final hit = all.where((r) => r['share_id'] == n.shareId).firstOrNull ?? all.where((r) => key != null && r['source_url'] != null && Extractor.urlKey(r['source_url'] as String) == key).firstOrNull;
+    return hit?['id'] as int?;
+  }
+
+  /// Ghi gói nhận được vào tủ truyện. Truyện đã có thì chỉ thêm phần còn thiếu, không đè
+  /// lên nội dung, tên riêng hay chỗ đang đọc. Lỗi giữa chừng thì không ghi gì cả.
+  Future<SharedResult> importShared(SharedBook n, Stream<SharedText> texts) async {
+    var added = 0, filled = 0;
+    final (id, isNew) = await _db.transaction((t) async {
+      final had = await _findShared(t, n);
+      final id = had ??
+          await t.insert('books', {
+            'title': n.title,
+            'own_title': n.ownTitle,
+            'author': n.author,
+            'description': n.description,
+            'source_url': n.sourceUrl,
+            'selector': n.selector,
+            'genres': n.genres.join('|'),
+            'own_genres': n.ownGenres ? 1 : 0,
+            'tagged': n.genres.isEmpty ? 0 : 1,
+            'lang': n.lang,
+            'mode': n.mode.name,
+            'until_end': n.untilEnd ? 1 : 0,
+            'last_chapter': n.lastChapter,
+            'last_offset': n.lastOffset,
+            'share_id': n.shareId,
+            'touched_at': _now,
+          });
+      if (had != null) {
+        await t.rawUpdate('UPDATE books SET share_id=COALESCE(share_id, ?), until_end=MAX(until_end, ?), touched_at=? WHERE id=?', [n.shareId, n.untilEnd ? 1 : 0, _now, id]);
+      }
+      final rows = await t.rawQuery('SELECT id, idx, title, url, length(content) AS n FROM chapters WHERE book_id=? ORDER BY idx', [id]);
+      final order = SliceMerge.order([for (final c in rows) SharedRef(c['title'] as String, c['url'] as String?, c['n'] as int?)], n.toc, urlKey: Extractor.urlKey);
+
+      // Truyện chưa đọc thì vẫn bắt đầu từ chương đầu, dù vừa có chương chèn lên trước.
+      final place = (await t.query('books', columns: ['last_chapter', 'last_offset'], where: 'id=?', whereArgs: [id])).first;
+      final reading = had != null && (place['last_chapter'] as int > 0 || place['last_offset'] as num > 0) ? place['last_chapter'] as int : null;
+      final slot = List<int?>.filled(n.toc.length, null); // vị trí trong gói → mã chương
+      final empty = <int>{}; // vị trí trong gói của chương máy này chưa có nội dung
+      final move = t.batch();
+      // Đi vòng qua số âm để không đụng ràng buộc thứ tự duy nhất.
+      move.rawUpdate('UPDATE chapters SET idx=-idx-1 WHERE book_id=?', [id]);
+      for (final (i, (m, g)) in order.indexed) {
+        if (m == null) continue;
+        move.update('chapters', {'idx': i}, where: 'id=?', whereArgs: [rows[m]['id']]);
+        if (rows[m]['idx'] == reading && i != reading) move.update('books', {'last_chapter': i}, where: 'id=?', whereArgs: [id]);
+        if (g == null) continue;
+        slot[g] = rows[m]['id'] as int;
+        if (rows[m]['n'] == null) empty.add(g);
+      }
+      await move.commit(noResult: true);
+      final fresh = [for (final (i, (m, g)) in order.indexed) if (m == null) (i, g!)];
+      final insert = t.batch();
+      for (final (i, g) in fresh) {
+        insert.insert('chapters', {'book_id': id, 'idx': i, 'title': n.toc[g].title, 'url': n.toc[g].url});
+      }
+      for (final (k, newId) in (await insert.commit()).indexed) {
+        slot[fresh[k].$2] = newId as int;
+      }
+      added = fresh.length;
+
+      var seen = 0;
+      var page = t.batch();
+      await for (final x in texts) {
+        final ch = x.index >= 0 && x.index < slot.length ? slot[x.index] : null;
+        if (ch == null || n.toc[x.index].length == null) throw const FormatException('chương không có trong mục lục');
+        page.rawUpdate(
+          'UPDATE chapters SET content=COALESCE(content, ?), next_url=COALESCE(next_url, ?), vi_title=COALESCE(vi_title, ?), vi_content=COALESCE(vi_content, ?) WHERE id=?',
+          [x.text, x.nextUrl, x.viTitle, x.viText, ch],
+        );
+        if (empty.contains(x.index)) filled++;
+        if (++seen % 40 == 0) {
+          await page.commit(noResult: true);
+          page = t.batch();
+        }
+      }
+      for (final e in n.names.entries) {
+        page.insert('names', {'book_id': id, 'zh': e.key, 'vi': e.value}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await page.commit(noResult: true);
+      if (seen != n.texts) throw const FormatException('thiếu chương');
+      return (id, had == null);
+    });
+    if (n.cover != null && (isNew || (await book(id))?.coverPath == null)) await setCover(id, n.cover!, own: isNew && n.ownCover);
+    return SharedResult(id, isNew: isNew, added: added, filled: filled);
   }
 
   Future<void> setChecked(int id, int listed, String? latest) =>

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_scope.dart';
 import '../models.dart';
 import '../screens/edit_book_screen.dart';
+import '../screens/share_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -51,6 +52,7 @@ Future<void> showBookMenu(BuildContext context, Book book) {
                   web ? () => updateBook(context, book) : null,
                 ),
               ],
+              if (book.total > 0) item(Icons.wifi_tethering_rounded, 'Gửi sang máy khác', 'Cả truyện hoặc tách một đoạn chương, qua Wi-Fi', () => push<void>(context, SendScreen(bookId: book.id))),
               item(Icons.edit_outlined, 'Sửa tên, bìa, thể loại', null, () => push<void>(context, EditBookScreen(book: book))),
               item(book.saved ? Icons.favorite_rounded : Icons.favorite_border_rounded, book.saved ? 'Bỏ yêu thích' : 'Yêu thích', null, () async {
                 await s.db.setSaved(book.id, !book.saved);

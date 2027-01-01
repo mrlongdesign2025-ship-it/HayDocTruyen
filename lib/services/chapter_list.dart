@@ -197,3 +197,58 @@ class TocMerge {
     return TocMerge._(order, added, true);
   }
 }
+
+/// Ghép một đoạn chương nhận từ máy khác vào truyện đang có.
+abstract final class SliceMerge {
+  /// Thứ tự mới: (vị trí trong máy, vị trí trong đoạn nhận); một trong hai có thể null.
+  static List<(int?, int?)> order(List<SharedRef> mine, List<SharedRef> got, {required String Function(String) urlKey}) {
+    // Chương web nhận ra bằng địa chỉ; chương từ file bằng tên và số chữ.
+    final byUrl = <String, int>{}, byName = <String, List<int>>{};
+    for (final (i, c) in mine.indexed) {
+      c.url == null ? (byName[c.title] ??= []).add(i) : byUrl.putIfAbsent(urlKey(c.url!), () => i);
+    }
+    final at = <int, int>{}; // vị trí trong đoạn nhận → vị trí trong máy
+    for (final (j, c) in got.indexed) {
+      final int? i;
+      if (c.url != null) {
+        i = byUrl.remove(urlKey(c.url!));
+      } else {
+        final same = byName[c.title];
+        i = same?.where((i) => mine[i].length == null || mine[i].length == c.length).firstOrNull;
+        same?.remove(i);
+      }
+      if (i != null) at[j] = i;
+    }
+
+    final out = <(int?, int?)>[for (var i = 0; i < mine.length; i++) (i, null)];
+    final paired = at.values.toSet();
+    final back = {for (final e in at.entries) e.value: e.key};
+    final number = [for (final c in mine) ChapterNames.number(c.title)];
+    int? prev; // vị trí trong [out] của chương vừa xếp
+    for (final (j, c) in got.indexed) {
+      if (at[j] case final i?) {
+        bool here((int?, int?) e) => e.$1 == i;
+        final near = out.indexWhere(here, prev ?? 0);
+        prev = near < 0 ? out.indexWhere(here) : near;
+        continue;
+      }
+      final n = ChapterNames.number(c.title);
+      bool before((int?, int?) e) => e.$1 != null && !paired.contains(e.$1) && n != null && number[e.$1!] != null && number[e.$1!]! < n;
+      int to;
+      if (prev != null) {
+        to = prev + 1;
+        // Chương chỉ có trong máy mà số nhỏ hơn thì đứng trước.
+        while (to < out.length && before(out[to])) {
+          to++;
+        }
+      } else {
+        // Chưa có mốc: đứng trước chương có số lớn hơn, hoặc trước chương kế tiếp cả hai máy cùng có.
+        to = out.indexWhere((e) => e.$1 != null && (back[e.$1] != null && back[e.$1]! > j || n != null && number[e.$1!] != null && number[e.$1!]! > n));
+        if (to < 0) to = out.length;
+      }
+      out.insert(to, (null, j));
+      prev = to;
+    }
+    return [for (final (i, j) in out) (i, j ?? back[i])];
+  }
+}

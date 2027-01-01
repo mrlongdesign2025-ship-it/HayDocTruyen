@@ -56,3 +56,13 @@ android {
 flutter {
     source = "../.."
 }
+
+// Thiếu tệp này app vẫn build được nhưng mở lên là thoát: chưa nối với thư viện Android nào.
+// Hay gặp khi `flutter pub get` dừng giữa chừng trên Windows chưa bật Developer Mode;
+// đặt FLUTTER_WINDOWS=false rồi chạy lại `flutter pub get`.
+tasks.named("preBuild") {
+    val registrant = file("src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java")
+    doFirst {
+        check(registrant.exists()) { "Thiếu GeneratedPluginRegistrant.java, hãy chạy lại flutter pub get." }
+    }
+}

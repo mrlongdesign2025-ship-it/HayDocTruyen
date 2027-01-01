@@ -77,6 +77,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Để gửi và nhận truyện với máy khác cùng mạng Wi-Fi.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Để bạn chọn ảnh trong máy làm bìa truyện.</string>
 </dict>

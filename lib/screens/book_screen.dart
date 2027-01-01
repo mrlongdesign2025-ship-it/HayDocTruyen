@@ -14,6 +14,7 @@ import 'edit_book_screen.dart';
 import 'names_screen.dart';
 import 'player_screen.dart';
 import 'reader_screen.dart';
+import 'share_screen.dart';
 
 class BookScreen extends StatefulWidget {
   const BookScreen({super.key, required this.bookId});
@@ -136,6 +137,7 @@ class _BookScreenState extends State<BookScreen> {
             itemBuilder: (_) => [
               PopupMenuItem(value: () => push<void>(context, EditBookScreen(book: _book!)), child: const Text('Sửa tên, bìa, thể loại')),
               if (b.sourceUrl != null && !running) PopupMenuItem(value: () => updateBook(context, _book!), child: const Text('Cập nhật chương mới')),
+              if (b.total > 0) PopupMenuItem(value: () => push<void>(context, SendScreen(bookId: b.id)), child: const Text('Gửi sang máy khác')),
               if (b.isChinese)
                 PopupMenuItem(
                   value: () => push<void>(context, NamesScreen(book: b)).then((_) => _load()),

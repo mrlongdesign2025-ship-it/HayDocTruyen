@@ -6,6 +6,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'book_screen.dart';
 import 'home_screen.dart';
+import 'share_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.books, required this.onTab});
@@ -39,7 +40,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return ListView(
       padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 16, bottom: 150),
       children: [
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: Text('Thư viện', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700))),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(
+            children: [
+              const Expanded(child: Text('Thư viện', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700))),
+              RoundButton(Icons.wifi_tethering_rounded, tooltip: 'Gửi và nhận truyện', onPressed: () => showShareMenu(context)),
+            ],
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
           child: TextField(
@@ -60,7 +69,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         else
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 14, 20, 14),
-            child: Text('Nhấn giữ một truyện để sửa tên, đổi bìa, cập nhật chương mới hoặc xoá.', style: TextStyle(color: C.muted, fontSize: 13)),
+            child: Text('Nhấn giữ một truyện để gửi sang máy khác, sửa tên, đổi bìa, cập nhật chương mới hoặc xoá.', style: TextStyle(color: C.muted, fontSize: 13)),
           ),
         if (list.isEmpty)
           EmptyState(

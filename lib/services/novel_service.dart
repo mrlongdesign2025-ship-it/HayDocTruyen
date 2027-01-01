@@ -189,10 +189,17 @@ class NovelService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Xoá truyện; đang tải thì dừng trước.
-  Future<void> remove(int bookId) async {
+  /// Dừng tải và chờ chương đang dở xong hẳn. true nếu trước đó đang tải.
+  Future<bool> settle(int bookId) async {
+    final was = running(bookId);
     stop(bookId);
     await _tasks[bookId];
+    return was;
+  }
+
+  /// Xoá truyện; đang tải thì dừng trước.
+  Future<void> remove(int bookId) async {
+    await settle(bookId);
     await db.deleteBook(bookId);
     _jobs.remove(bookId);
     notifyListeners();

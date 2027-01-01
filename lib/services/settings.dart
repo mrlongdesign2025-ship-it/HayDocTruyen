@@ -83,6 +83,15 @@ class Settings extends ChangeNotifier {
   bool feeling = true;
   bool autoTranslateWeb = true;
   AiModel aiModel = AiModel.opus;
+
+  /// Tên máy này hiện trên máy khác khi gửi và nhận truyện.
+  String deviceName = '';
+  void setDeviceName(String v) {
+    deviceName = v.trim();
+    _db.saveSetting('deviceName', deviceName);
+    notifyListeners();
+  }
+
   final sources = <StorySource, String>{};
 
   /// Trang mà người dùng tắt chặn quảng cáo.
@@ -106,6 +115,7 @@ class Settings extends ChangeNotifier {
     justify = m['justify'] == 'true';
     font = ReaderFont.values.asNameMap()[m['font']] ?? (m['serif'] == 'true' ? ReaderFont.literata : font);
     voice = m['voice'] ?? '';
+    deviceName = m['deviceName'] ?? '';
     paper = ReaderPaper.values.asNameMap()[m['paper']] ??
         const {'light': ReaderPaper.white, 'sepia': ReaderPaper.ivory, 'dark': ReaderPaper.night}[m['paper']] ??
         paper;

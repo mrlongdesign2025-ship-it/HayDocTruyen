@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class ChapterRef {
   final String title;
   final String url;
@@ -224,6 +226,144 @@ class ParsedBook {
     this.cover,
     this.genres = const [],
   });
+}
+
+/// Một chương trong gói gửi sang máy khác. [length]: số chữ, null nếu máy gửi chưa tải chương.
+class SharedRef {
+  final String title;
+  final String? url;
+  final int? length;
+  const SharedRef(this.title, this.url, this.length);
+}
+
+/// Nội dung của chương thứ [index] trong gói.
+class SharedText {
+  final int index;
+  final String text;
+  final String? nextUrl, viTitle, viText;
+  const SharedText(this.index, this.text, {this.nextUrl, this.viTitle, this.viText});
+
+  List<Object?> toJson() => [index, text, nextUrl, viTitle, viText];
+
+  factory SharedText.fromJson(Object? j) => switch (j) {
+    [final int i, final String t, final String? n, final String? vt, final String? vx] => SharedText(i, t, nextUrl: SharedBook.link(n), viTitle: vt, viText: vx),
+    _ => throw const FormatException('chương sai định dạng'),
+  };
+}
+
+/// Cả truyện hoặc một đoạn chương, đóng gói để gửi sang máy khác.
+class SharedBook {
+  static const version = 1;
+
+  /// Nhận ra cùng một truyện ở các lần gửi sau, kể cả truyện nhập từ file.
+  final String shareId;
+  final String title, author, description, lang;
+  final ReadMode mode;
+  final String? ownTitle, sourceUrl, selector;
+  final List<String> genres;
+  final bool ownGenres, ownCover;
+
+  /// Đoạn gửi có chương cuối của truyện, nên máy nhận được tải tiếp các chương sau.
+  final bool untilEnd;
+
+  /// Chỗ đang đọc, tính trong đoạn gửi.
+  final int lastChapter;
+  final double lastOffset;
+  final Map<String, String> names;
+  final List<int>? cover;
+  final List<SharedRef> toc;
+  const SharedBook({
+    required this.shareId,
+    required this.title,
+    required this.toc,
+    this.author = '',
+    this.description = '',
+    this.lang = 'vi',
+    this.mode = ReadMode.original,
+    this.ownTitle,
+    this.sourceUrl,
+    this.selector,
+    this.genres = const [],
+    this.ownGenres = false,
+    this.ownCover = false,
+    this.untilEnd = true,
+    this.lastChapter = 0,
+    this.lastOffset = 0,
+    this.names = const {},
+    this.cover,
+  });
+
+  /// Số chương có nội dung đi kèm.
+  int get texts => toc.where((c) => c.length != null).length;
+
+  /// Chỉ nhận địa chỉ web: máy gửi không được đưa vào kiểu địa chỉ khác.
+  static String? link(String? u) => u != null && RegExp(r'^https?://[^/\s]+', caseSensitive: false).hasMatch(u) ? u : null;
+
+  Map<String, Object?> toJson() => {
+    'v': version,
+    'id': shareId,
+    'title': title,
+    'ownTitle': ownTitle,
+    'author': author,
+    'about': description,
+    'lang': lang,
+    'mode': mode.name,
+    'source': sourceUrl,
+    'selector': selector,
+    'genres': genres,
+    'ownGenres': ownGenres,
+    'ownCover': ownCover,
+    'untilEnd': untilEnd,
+    'at': lastChapter,
+    'offset': lastOffset,
+    'names': names,
+    'cover': cover == null ? null : base64Encode(cover!),
+    'toc': [for (final c in toc) [c.title, c.url, c.length]],
+  };
+
+  factory SharedBook.fromJson(Object? j) {
+    if (j is! Map<String, Object?>) throw const FormatException('gói sai định dạng');
+    T get<T>(String k) => switch (j[k]) { final T v => v, _ => throw FormatException('thiếu $k') };
+    final toc = [
+      for (final c in get<List<Object?>>('toc'))
+        switch (c) {
+          [final String t, final String? u, final int? n] => SharedRef(t, link(u), n),
+          _ => throw const FormatException('mục lục sai định dạng'),
+        },
+    ];
+    final cover = get<String?>('cover');
+    final at = get<int>('at');
+    return SharedBook(
+      shareId: get('id'),
+      title: get('title'),
+      ownTitle: get('ownTitle'),
+      author: get('author'),
+      description: get('about'),
+      lang: get<String>('lang') == 'zh' ? 'zh' : 'vi',
+      mode: ReadMode.values.asNameMap()[get<String>('mode')] ?? ReadMode.original,
+      sourceUrl: link(get('source')),
+      selector: get('selector'),
+      genres: get<List<Object?>>('genres').cast<String>().toList(),
+      ownGenres: get('ownGenres'),
+      ownCover: get('ownCover'),
+      untilEnd: get('untilEnd'),
+      lastChapter: at >= 0 && at < toc.length ? at : 0,
+      lastOffset: at >= 0 && at < toc.length ? get<num>('offset').toDouble() : 0,
+      names: get<Map<String, Object?>>('names').cast<String, String>(),
+      cover: cover == null ? null : base64Decode(cover),
+      toc: toc,
+    );
+  }
+}
+
+/// Kết quả nhận một truyện.
+class SharedResult {
+  const SharedResult(this.bookId, {required this.isNew, this.added = 0, this.filled = 0});
+  final int bookId;
+  final bool isNew;
+
+  /// Chương mới thêm; chương đã có tên trong máy mà giờ mới có nội dung.
+  final int added, filled;
 }
 
 class DayLog {

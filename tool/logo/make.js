@@ -41,8 +41,5 @@ const files = {
     await out('front', 108 * k, `${res}/mipmap-${d}/ic_launcher_foreground.png`);
     await out('back', 108 * k, `${res}/mipmap-${d}/ic_launcher_background.png`, true);
   }
-  const set = path.join(root, 'ios/Runner/Assets.xcassets/AppIcon.appiconset');
-  for (const im of JSON.parse(fs.readFileSync(`${set}/Contents.json`)).images)
-    if (im.filename) await out('square', Math.round(parseFloat(im.size) * parseFloat(im.scale)), `${set}/${im.filename}`, true);
   await b.close();
 })();

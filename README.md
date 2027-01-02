@@ -1,6 +1,6 @@
 # HayDocTruyen
 
-App đọc truyện cho Android và iPad (Flutter 3.41.5): trình duyệt trong app, bóc tách
+App đọc truyện cho Android (Flutter 3.41.5): trình duyệt trong app, bóc tách
 truyện từ trang web, nhập file EPUB / TXT / HTML / ZIP, dịch Trung - Việt, nghe truyện.
 Không có SDK quảng cáo.
 
@@ -12,23 +12,6 @@ Không có SDK quảng cáo.
 
 Khoá ký nằm ở `android/app/tutruyen.jks`, mật khẩu ở `android/key.properties`.
 Giữ kỹ hai file này: mất khoá thì không cài đè bản cập nhật được. Không đưa lên Git.
-
-## Build iPad / iPhone
-
-Cần Xcode trên máy Mac và một Apple ID.
-
-    flutter pub get
-    open ios/Runner.xcworkspace
-
-Trong Xcode: Runner > Signing & Capabilities > chọn Team, đổi Bundle Identifier nếu bị
-trùng, cắm iPad rồi bấm Run. Apple ID miễn phí: app chạy 7 ngày rồi phải cài lại.
-
-Không có máy Mac: mỗi lần đẩy mã lên nhánh `main`, GitHub Actions (`.github/workflows/ios.yml`)
-build file IPA (ký tạm, đã qua `tool/check_ipa.py`) và đăng vào mục Releases. Cài bằng
-Sideloadly, SideStore hoặc AltStore: công cụ ký lại bằng Apple ID của người cài. Nếu kho mã công khai, có thể thêm nguồn này vào
-SideStore hoặc AltStore để cài và cập nhật ngay trong store:
-
-    https://github.com/<chủ kho>/<tên kho>/releases/latest/download/source.json
 
 ## Dịch
 
